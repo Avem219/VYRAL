@@ -1,4 +1,4 @@
-name: Repair VYRAL mobile UI
+name: Repair VYRAL mobile UI and auth typing
 
 on:
   workflow_dispatch:
@@ -26,7 +26,7 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Validate and apply UI fixes
+      - name: Validate and apply fixes
         shell: bash
         run: |
           python3 - <<'PY'
@@ -53,16 +53,25 @@ jobs:
                       1,
                   ),
               ],
+              Path("src/app/messages/[id]/page.tsx"): [
+                  (
+                      "  const { user } = useAuth();\n",
+                      "  const { user } = useAuth();\n  const authenticatedUserId = user?.id;\n",
+                      1,
+                  ),
+                  ("    if (!user) return;\n", "    if (!authenticatedUserId) return;\n", 1),
+                  ("msg.senderId !== user.id", "msg.senderId !== authenticatedUserId", 1),
+                  ("t.userId !== user.id", "t.userId !== authenticatedUserId", 1),
+                  ("  }, [id, user]);", "  }, [id, authenticatedUserId]);", 1),
+              ],
           }
 
-          # Validate every target before writing anything, preventing partial edits.
           planned = {}
           errors = []
           for path, replacements in changes.items():
               if not path.is_file():
                   errors.append(f"Missing required file: {path}")
                   continue
-
               original = path.read_text(encoding="utf-8")
               updated = original
               for old, new, expected_count in replacements:
@@ -70,11 +79,10 @@ jobs:
                   if count != expected_count:
                       errors.append(
                           f"{path}: expected {expected_count} occurrence(s), found {count} "
-                          f"for snippet: {old}"
+                          f"for snippet: {old!r}"
                       )
                   else:
                       updated = updated.replace(old, new)
-
               planned[path] = updated
 
           if errors:
@@ -86,8 +94,7 @@ jobs:
           for path, updated in planned.items():
               path.write_text(updated, encoding="utf-8")
               print(f"Updated {path}")
-
-          print("Both UI fixes applied successfully.")
+          print("All three files patched successfully.")
           PY
 
       - name: Install dependencies
@@ -109,9 +116,8 @@ jobs:
             echo "No changes were necessary."
             exit 0
           fi
-
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add "src/app/messages/[id]/chat.module.css" "src/components/reel-card.tsx"
-          git commit -m "Fix mobile chat and reels viewport sizing"
+          git add "src/app/messages/[id]/chat.module.css" "src/app/messages/[id]/page.tsx" "src/components/reel-card.tsx"
+          git commit -m "Fix mobile viewport sizing and conversation auth typing"
           git push origin HEAD:main
