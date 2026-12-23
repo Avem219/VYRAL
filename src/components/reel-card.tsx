@@ -102,7 +102,7 @@ export function ReelCard({ reel, muted, onToggleMute }: { reel: ReelItem; muted:
   }
 
   return (
-    <div ref={containerRef} className="relative h-[calc(100vh-4rem)] md:h-[80vh] w-full snap-start bg-obsidian flex items-center justify-center">
+    <div ref={containerRef} className="relative h-[100dvh] md:h-[calc(100dvh-1.5rem)] w-full snap-start bg-black flex items-center justify-center">
       {reel.videoUrl && !hasError ? (
         <video
           ref={videoRef}

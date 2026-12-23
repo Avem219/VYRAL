@@ -346,3 +346,20 @@ select:focus-visible {
   .vy-shell { width: min(100% - 24px, 680px); }
   .vy-mobile-safe { padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
 }
+
+
+/* VYRAL responsive finishing pass: light is the first-run default. */
+:root:not([data-mode="dark"]) {
+  --vy-void:#f4f5f7; --vy-obsidian:#ffffff; --vy-graphite:#ffffff;
+  --vy-charcoal:#e2e5e9; --vy-steel:#69717d; --vy-off-white:#17191f;
+  --background:var(--vy-void); --foreground:var(--vy-off-white);
+  color-scheme:light;
+}
+:root:not([data-mode="dark"]) body::before { opacity:.42; }
+:root:not([data-mode="dark"]) .vy-panel { background:rgba(255,255,255,.86); border-color:rgba(25,30,40,.09); box-shadow:0 10px 30px rgba(25,30,40,.06); }
+:root:not([data-mode="dark"]) .vy-glass-strong { background:rgba(255,255,255,.94); border-color:rgba(25,30,40,.10); }
+:root:not([data-mode="dark"]) .vy-input { background:#fff; border-color:#dfe3e8; color:#17191f; }
+:root:not([data-mode="dark"]) .vy-btn-secondary { background:#fff; border-color:#dfe3e8; color:#252932; }
+:root:not([data-mode="dark"]) .vy-icon-btn { border-color:rgba(20,25,35,.12); background:rgba(255,255,255,.7); }
+:root[data-mode="dark"] { color-scheme:dark; }
+@media(max-width:767px){ html,body{min-height:100%;overflow-x:hidden} body{overscroll-behavior-y:none} }

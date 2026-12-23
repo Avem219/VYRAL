@@ -8,18 +8,14 @@ const STORAGE_KEY = "vyral-color-mode";
 
 function applyMode(mode: Mode) {
   const resolved = mode === "system" ? (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark") : mode;
-  if (resolved === "light") {
-    document.documentElement.setAttribute("data-mode", "light");
-  } else {
-    document.documentElement.removeAttribute("data-mode");
-  }
+  document.documentElement.setAttribute("data-mode", resolved);
 }
 
 export function useColorMode() {
-  const [mode, setMode] = useState<Mode>("system");
+  const [mode, setMode] = useState<Mode>("light");
 
   useEffect(() => {
-    const stored = (localStorage.getItem(STORAGE_KEY) as Mode | null) ?? "system";
+    const stored = (localStorage.getItem(STORAGE_KEY) as Mode | null) ?? "light";
     setMode(stored);
     applyMode(stored);
 
