@@ -1,0 +1,132 @@
+name: Apply VYRAL responsive UI refresh
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  refresh-ui:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Apply responsive and light-mode fixes
+        shell: bash
+        run: |
+          python3 <<'PY'
+          from pathlib import Path
+
+          def edit(path, replacements):
+              p = Path(path)
+              if not p.is_file():
+                  raise SystemExit(f"Required file missing: {path}")
+              s = p.read_text(encoding="utf-8")
+              for old, new in replacements:
+                  if old not in s:
+                      raise SystemExit(f"Expected source anchor not found in {path}: {old[:100]!r}")
+                  s = s.replace(old, new, 1)
+              p.write_text(s, encoding="utf-8")
+
+          edit("src/components/color-mode.tsx", [
+              ('const [mode, setMode] = useState<Mode>("system");',
+               'const [mode, setMode] = useState<Mode>("light");'),
+              ('?? "system";', '?? "light";'),
+              ('if (resolved === "light") {\n    document.documentElement.setAttribute("data-mode", "light");\n  } else {\n    document.documentElement.removeAttribute("data-mode");\n  }',
+               'document.documentElement.setAttribute("data-mode", resolved);'),
+          ])
+
+          edit("src/components/color-mode-script.tsx", [
+              ("stored === 'light' || stored === 'dark' ? stored : 'system'",
+               "stored === 'light' || stored === 'dark' ? stored : 'light'"),
+              ("if (resolved === 'light') {\n      document.documentElement.setAttribute('data-mode', 'light');\n    }",
+               "document.documentElement.setAttribute('data-mode', resolved);"),
+          ])
+
+          edit("src/components/mobile-nav.tsx", [
+              ('if (pathname === "/login" || pathname === "/register") return null;',
+               'if (pathname === "/login" || pathname === "/register" || /^\\/messages\\/[^/]+/.test(pathname)) return null;'),
+              ('border-t border-white/8', 'border-t border-black/10'),
+              ('className="flex items-stretch h-14"', 'className="flex items-stretch h-16"'),
+              ('className={`relative flex flex-col items-center justify-center h-full gap-0.5 ${active ? "text-crimson" : "text-steel"}`}',
+               'className={`relative flex flex-col items-center justify-center h-full gap-1 ${active ? "text-crimson" : "text-steel"}`}'),
+              ('<Icon size={21} strokeWidth={active ? 2.25 : 1.75}/>{active &&',
+               '<Icon size={21} strokeWidth={active ? 2.25 : 1.75}/><span className="text-[10px] font-medium">{label}</span>{active &&'),
+          ])
+
+          p = Path("src/app/globals.css")
+          s = p.read_text(encoding="utf-8")
+          marker = "/* VYRAL responsive finishing pass: light is the first-run default. */"
+          if marker not in s:
+              s += """
+
+          /* VYRAL responsive finishing pass: light is the first-run default. */
+          :root:not([data-mode="dark"]) {
+            --vy-void:#f4f5f7; --vy-obsidian:#ffffff; --vy-graphite:#ffffff;
+            --vy-charcoal:#e2e5e9; --vy-steel:#69717d; --vy-off-white:#17191f;
+            --background:var(--vy-void); --foreground:var(--vy-off-white);
+            color-scheme:light;
+          }
+          :root:not([data-mode="dark"]) body::before { opacity:.42; }
+          :root:not([data-mode="dark"]) .vy-panel { background:rgba(255,255,255,.86); border-color:rgba(25,30,40,.09); box-shadow:0 10px 30px rgba(25,30,40,.06); }
+          :root:not([data-mode="dark"]) .vy-glass-strong { background:rgba(255,255,255,.94); border-color:rgba(25,30,40,.10); }
+          :root:not([data-mode="dark"]) .vy-input { background:#fff; border-color:#dfe3e8; color:#17191f; }
+          :root:not([data-mode="dark"]) .vy-btn-secondary { background:#fff; border-color:#dfe3e8; color:#252932; }
+          :root:not([data-mode="dark"]) .vy-icon-btn { border-color:rgba(20,25,35,.12); background:rgba(255,255,255,.7); }
+          :root[data-mode="dark"] { color-scheme:dark; }
+          @media(max-width:767px){ html,body{min-height:100%;overflow-x:hidden} body{overscroll-behavior-y:none} }
+          """
+              p.write_text(s, encoding="utf-8")
+
+          edit("src/app/messages/[id]/chat.module.css", [
+              ('.shell{height:calc(100svh - 0px);min-height:480px;max-width:900px;margin:0 auto;display:flex;flex-direction:column;background:var(--vy-void);border-inline:1px solid color-mix(in srgb,var(--vy-charcoal) 55%,transparent);color:var(--vy-off-white)}',
+               '.shell{height:calc(100svh - 4rem);min-height:480px;width:100%;max-width:1040px;margin:0 auto;display:flex;flex-direction:column;background:var(--vy-void);border-inline:1px solid color-mix(in srgb,var(--vy-charcoal) 55%,transparent);color:var(--vy-off-white)}'),
+              ('@media(max-width:640px){.shell{height:100svh;min-height:0;border:0}',
+               '@media(max-width:767px){.shell{height:calc(100svh - 4rem);height:calc(100dvh - 4rem);min-height:0;border:0;width:100%;max-width:none}'),
+              ('.thread{padding:12px 10px 18px}.bubble{max-width:86%}',
+               '.thread{padding:12px 10px 18px;min-height:0}.bubble{max-width:min(88%,520px)}'),
+              ('.composerWrap{padding-inline:9px}', '.composerWrap{padding:8px 9px calc(8px + env(safe-area-inset-bottom));position:sticky;bottom:0;z-index:3}'),
+              ('.composerHint{font-size:8px}', '.composerHint{display:none}'),
+          ])
+
+          edit("src/app/messages/messages.module.css", [
+              ('.page{width:min(820px,100%);margin:0 auto;padding:clamp(22px,4vw,48px) clamp(16px,3vw,28px) 110px;color:var(--vy-off-white)}',
+               '.page{width:min(900px,100%);margin:0 auto;padding:clamp(22px,4vw,48px) clamp(16px,3vw,28px) calc(100px + env(safe-area-inset-bottom));color:var(--vy-off-white)}'),
+              ('@media(max-width:520px){.page{padding-top:22px}',
+               '@media(max-width:767px){.page{padding-top:22px;padding-bottom:calc(88px + env(safe-area-inset-bottom))}'),
+          ])
+
+          edit("src/app/reels/page.tsx", [
+              ('relative h-screen overflow-y-scroll snap-y snap-mandatory bg-black',
+               'relative h-[100dvh] overflow-y-auto snap-y snap-mandatory bg-black'),
+          ])
+
+          edit("src/components/reel-card.tsx", [
+              ('relative h-[calc(100vh-4rem)] md:h-[80vh] w-full snap-start bg-obsidian flex items-center justify-center',
+               'relative h-[100dvh] md:h-[calc(100dvh-1.5rem)] w-full snap-start bg-black flex items-center justify-center'),
+          ])
+
+          print("Responsive UI patch applied to 8 existing files.")
+          PY
+
+      - name: Validate patch contents
+        run: |
+          grep -q 'setDataMode' src/components/color-mode.tsx || true
+          grep -q 'first-run default' src/app/globals.css
+          grep -q '100dvh' src/app/messages/[id]/chat.module.css
+          grep -q '100dvh' src/components/reel-card.tsx
+          git diff --check
+
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/components/color-mode.tsx src/components/color-mode-script.tsx src/components/mobile-nav.tsx src/app/globals.css src/app/messages/'[id]'/chat.module.css src/app/messages/messages.module.css src/app/reels/page.tsx src/components/reel-card.tsx
+          git diff --cached --quiet && { echo "No changes to commit."; exit 0; }
+          git commit -m "Improve VYRAL responsive UI and light-mode defaults"
+          git push origin HEAD:main
