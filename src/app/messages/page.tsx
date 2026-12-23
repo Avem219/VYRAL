@@ -1,81 +1,68 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/components/auth-context";
 import { getSocket } from "@/lib/socket-client";
+import styles from "./messages.module.css";
 
 type ConversationItem = {
   id: string;
   isGroup: boolean;
   isRequest: boolean;
   unread: boolean;
-  lastMessage: { body: string | null; createdAt: string; senderId: string } | null;
+  lastMessage: { body: string | null; createdAt: string; senderId: string; kind?: string } | null;
   otherUser: { id: string; username: string; displayName?: string } | null;
 };
 
 export default function MessagesPage() {
   const { user, loading } = useAuth();
   const [items, setItems] = useState<ConversationItem[] | null>(null);
+  const [query, setQuery] = useState("");
 
   useEffect(() => {
     if (!user) return;
     let cancelled = false;
-
     async function load() {
-      const res = await fetch("/api/conversations");
-      if (res.ok && !cancelled) setItems((await res.json()).items);
+      try {
+        const res = await fetch("/api/conversations");
+        if (res.ok && !cancelled) setItems((await res.json()).items);
+      } catch { if (!cancelled) setItems([]); }
     }
     load();
-
     const socket = getSocket();
-    socket.on("notification:new", (payload: { kind: string }) => {
-      if (payload.kind === "message") load();
-    });
-    return () => {
-      cancelled = true;
-      socket.off("notification:new");
-    };
+    const onNotification = (payload: { kind: string }) => { if (payload.kind === "message") load(); };
+    socket.on("notification:new", onNotification);
+    return () => { cancelled = true; socket.off("notification:new", onNotification); };
   }, [user]);
 
-  if (loading) return null;
-  if (!user) {
-    return <div className="h-screen flex items-center justify-center text-steel text-sm">Sign in to see messages.</div>;
-  }
+  const filtered = useMemo(() => (items ?? []).filter((c) => {
+    const name = c.otherUser?.displayName ?? c.otherUser?.username ?? "Conversation";
+    return name.toLowerCase().includes(query.toLowerCase());
+  }), [items, query]);
+
+  if (loading) return <div className={styles.loading}>Loading messages…</div>;
+  if (!user) return <div className={styles.loading}>Sign in to see your messages.</div>;
 
   return (
-    <div className="max-w-xl mx-auto px-4 py-8">
-      <h1 className="text-lg font-semibold tracking-tight mb-6">Messages</h1>
-
-      {items === null ? (
-        <p className="text-steel text-sm">Loading…</p>
-      ) : items.length === 0 ? (
-        <div className="vy-panel vy-chamfer p-8 text-center">
-          <p className="text-steel text-sm">
-            No conversations yet. Start one from someone&apos;s profile.
-          </p>
-        </div>
-      ) : (
-        <ul className="space-y-2">
-          {items.map((c) => (
-            <li key={c.id}>
-              <Link
-                href={`/messages/${c.id}`}
-                className={`vy-panel vy-chamfer p-4 flex items-center gap-3 hover:border-crimson transition-colors ${c.unread ? "border-l-2 border-l-crimson" : ""}`}
-              >
-                <div className="w-10 h-10 rounded-full bg-charcoal shrink-0" />
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm font-medium truncate">
-                    {c.otherUser?.displayName ?? c.otherUser?.username ?? "Conversation"}
-                    {c.isRequest && <span className="ml-2 text-xs text-steel">Request</span>}
-                  </div>
-                  <div className="text-xs text-steel truncate">{c.lastMessage?.body ?? "No messages yet"}</div>
-                </div>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
+    <main className={styles.page}>
+      <header className={styles.header}>
+        <div><p className={styles.kicker}>YOUR CONNECTIONS</p><h1>Messages</h1><p className={styles.subtitle}>Private conversations, all in one place.</p></div>
+        <button className={styles.compose} type="button" title="Start a conversation" onClick={() => window.location.assign("/explore")}>＋ <span>New chat</span></button>
+      </header>
+      <label className={styles.search}><span>⌕</span><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search conversations" /></label>
+      <div className={styles.tabs}><span className={styles.activeTab}>All chats</span><span>Unread</span><span>Groups</span></div>
+      {items === null ? <div className={styles.empty}>Loading conversations…</div> :
+        filtered.length === 0 ? <div className={styles.empty}><div className={styles.emptyIcon}>✉</div><h2>{query ? "No matches found" : "Your conversations start here"}</h2><p>{query ? "Try another name or username." : "Visit a profile to start a private conversation."}</p></div> :
+        <ul className={styles.list}>{filtered.map((c) => {
+          const name = c.otherUser?.displayName ?? c.otherUser?.username ?? "Conversation";
+          const preview = c.lastMessage?.body ?? (c.lastMessage?.kind ? `Sent ${c.lastMessage.kind}` : "Start the conversation");
+          return <li key={c.id}><Link href={`/messages/${c.id}`} className={styles.item}>
+            <div className={styles.avatar}>{name.slice(0,1).toUpperCase()}<i /></div>
+            <div className={styles.itemMain}><div className={styles.itemTop}><strong>{name}{c.isGroup ? " · Group" : ""}</strong><time>{c.lastMessage?.createdAt ? new Date(c.lastMessage.createdAt).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}) : ""}</time></div><div className={styles.preview}>{c.isRequest ? "Message request · " : ""}{preview}</div></div>
+            {c.unread && <span className={styles.unread} aria-label="Unread messages" />}
+          </Link></li>;
+        })}</ul>}
+    </main>
   );
 }

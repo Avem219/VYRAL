@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "@/components/auth-context";
 import { Field } from "@/components/ui";
+import styles from "./login.module.css";
 
 const OAUTH_ERROR_MESSAGES: Record<string, string> = {
   google_not_configured: "Google sign-in isn't set up on this server yet.",
@@ -17,11 +18,7 @@ const OAUTH_ERROR_MESSAGES: Record<string, string> = {
 };
 
 export default function LoginPage() {
-  return (
-    <Suspense fallback={null}>
-      <LoginPageInner />
-    </Suspense>
-  );
+  return <Suspense fallback={<div className={styles.loading}>VYRAL</div>}><LoginPageInner /></Suspense>;
 }
 
 function LoginPageInner() {
@@ -30,20 +27,18 @@ function LoginPageInner() {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [googleAvailable, setGoogleAvailable] = useState(false);
+  const [showIntro, setShowIntro] = useState(true);
+  const [showPassword, setShowPassword] = useState(false);
   const router = useRouter();
   const searchParams = useSearchParams();
   const { refresh } = useAuth();
 
   useEffect(() => {
-    fetch("/api/auth/oauth/config")
-      .then((r) => r.json())
-      .then((d) => setGoogleAvailable(!!d.google))
-      .catch(() => {});
-
+    const timer = window.setTimeout(() => setShowIntro(false), 1900);
+    fetch("/api/auth/oauth/config").then((r) => r.json()).then((d) => setGoogleAvailable(!!d.google)).catch(() => {});
     const oauthError = searchParams.get("error");
-    if (oauthError) {
-      setError(OAUTH_ERROR_MESSAGES[oauthError] ?? "Something went wrong signing in.");
-    }
+    if (oauthError) setError(OAUTH_ERROR_MESSAGES[oauthError] ?? "Something went wrong signing in.");
+    return () => window.clearTimeout(timer);
   }, [searchParams]);
 
   async function onSubmit(e: React.FormEvent) {
@@ -63,68 +58,82 @@ function LoginPageInner() {
       }
       await refresh();
       router.push("/");
+    } catch {
+      setError("We couldn't reach VYRAL. Check your connection and try again.");
     } finally {
       setSubmitting(false);
     }
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center px-4">
-      <div className="w-full max-w-sm">
-        <div className="flex flex-col items-center mb-8">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/brand/vyral-logo.png" alt="VYRAL" className="w-40 h-40 object-contain" />
-          <h1 className="mt-4 text-xl font-semibold tracking-tight">Sign in to VYRAL</h1>
-          <p className="text-steel text-sm mt-1">Your world. Connected.</p>
+    <main className={styles.page}>
+      {showIntro && (
+        <div className={styles.intro} aria-label="VYRAL">
+          <div className={styles.introMark}>V</div>
+          <div className={styles.introWord}>VYRAL</div>
+          <div className={styles.introLine} />
+          <button className={styles.skipIntro} onClick={() => setShowIntro(false)}>Skip intro</button>
+        </div>
+      )}
+      <div className={styles.ambient} />
+      <section className={styles.layout}>
+        <div className={styles.brandSide}>
+          <div className={styles.brandTop}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/brand/favicon-32.png" alt="" />
+            <span>VYRAL</span>
+          </div>
+          <div className={styles.brandCopy}>
+            <p className={styles.eyebrow}>YOUR WORLD. CONNECTED.</p>
+            <h1>Find your place<br />in the signal.</h1>
+            <p>Discover people, ideas and communities that move with you.</p>
+          </div>
+          <div className={styles.signalGraphic} aria-hidden="true">
+            <span className={styles.signalRing} />
+            <span className={styles.signalRing2} />
+            <span className={styles.signalCore}>V</span>
+            <i className={styles.signalNodeOne} />
+            <i className={styles.signalNodeTwo} />
+            <i className={styles.signalNodeThree} />
+          </div>
+          <span className={styles.brandFoot}>A DIFFERENT WAY TO CONNECT</span>
         </div>
 
-        <form onSubmit={onSubmit} className="vy-panel vy-chamfer p-6 space-y-4">
-          <Field label="Email or username">
-            <input
-              value={identifier}
-              onChange={(e) => setIdentifier(e.target.value)}
-              required
-              autoFocus
-              className="vy-input"
-            />
-          </Field>
-          <Field label="Password">
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              className="vy-input"
-            />
-          </Field>
-
-          {error && <p className="text-sm text-crimson">{error}</p>}
-
-          <button type="submit" disabled={submitting} className="vy-btn-primary w-full">
-            {submitting ? "Signing in…" : "Sign in"}
-          </button>
-        </form>
-
-        {googleAvailable && (
-          <>
-            <div className="flex items-center gap-3 my-4">
-              <div className="flex-1 h-px bg-charcoal" />
-              <span className="text-xs text-steel">or</span>
-              <div className="flex-1 h-px bg-charcoal" />
+        <div className={styles.formSide}>
+          <div className={styles.formCard}>
+            <div className={styles.mobileBrand}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/brand/favicon-32.png" alt="" /><span>VYRAL</span>
             </div>
-            <a href="/api/auth/oauth/google" className="vy-btn-secondary w-full block text-center">
-              Continue with Google
-            </a>
-          </>
-        )}
+            <p className={styles.formEyebrow}>WELCOME BACK</p>
+            <h2>Good to have you here.</h2>
+            <p className={styles.formSub}>Sign in and pick up where your world left off.</p>
 
-        <p className="text-center text-sm text-steel mt-6">
-          New to VYRAL?{" "}
-          <Link href="/register" className="text-offwhite hover:text-crimson transition-colors">
-            Create an account
-          </Link>
-        </p>
-      </div>
-    </div>
+            <form onSubmit={onSubmit} className={styles.form}>
+              <Field label="Email or username">
+                <input value={identifier} onChange={(e) => setIdentifier(e.target.value)} required autoComplete="username" autoFocus className="vy-input" placeholder="Your email or username" />
+              </Field>
+              <Field label="Password">
+                <div className={styles.passwordWrap}>
+                  <input type={showPassword ? "text" : "password"} value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="current-password" className="vy-input" placeholder="Enter your password" />
+                  <button type="button" className={styles.passwordToggle} onClick={() => setShowPassword((v) => !v)} aria-label={showPassword ? "Hide password" : "Show password"}>{showPassword ? "Hide" : "Show"}</button>
+                </div>
+              </Field>
+              {error && <p className={styles.error} role="alert">{error}</p>}
+              <button type="submit" disabled={submitting} className={styles.submit}>{submitting ? "Signing you in…" : "Sign in"} <span aria-hidden="true">→</span></button>
+            </form>
+
+            {googleAvailable && (
+              <>
+                <div className={styles.divider}><span>OR CONTINUE WITH</span></div>
+                <a href="/api/auth/oauth/google" className={styles.googleButton}><b>G</b> Continue with Google</a>
+              </>
+            )}
+            <p className={styles.switch}>New to VYRAL? <Link href="/register">Create an account</Link></p>
+            <p className={styles.terms}>By continuing, you agree to use VYRAL respectfully and keep your account secure.</p>
+          </div>
+        </div>
+      </section>
+    </main>
   );
 }
