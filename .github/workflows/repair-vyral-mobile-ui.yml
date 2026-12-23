@@ -1,21 +1,23 @@
-name: Repair VYRAL mobile UI and verify
+name: VYRAL - diagnostics only
 
 on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: vyral-mobile-ui-repair
-  cancel-in-progress: false
+  group: vyral-diagnostics
+  cancel-in-progress: true
 
 jobs:
-  repair-and-verify:
+  diagnostics:
+    name: Lint, typecheck, database tests and production build
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
-    # The integration tests create and drop isolated databases.
-    # Use a disposable CI-only PostgreSQL instance, never production.
+    # Disposable PostgreSQL for the repository's integration tests.
+    # This is isolated from Supabase/Railway production.
     services:
       postgres:
         image: postgres:16
@@ -33,95 +35,35 @@ jobs:
 
     env:
       TEST_DATABASE_ADMIN_URL: postgres://postgres:postgres@localhost:5432/postgres
+      # Build-time placeholder only. Never a production credential.
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      NEXT_TELEMETRY_DISABLED: "1"
 
     steps:
-      - name: Check out main
+      - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 0
 
-      - name: Set up Node.js
+      - name: Set up Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
 
-      - name: Validate and apply fixes
-        shell: bash
+      - name: Verify lockfile and install exact dependencies
+        id: install
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import sys
-
-          changes = {
-              Path("src/app/messages/[id]/chat.module.css"): [
-                  (
-                      ".shell{height:calc(100svh - 4rem);min-height:480px;",
-                      ".shell{height:100dvh;min-height:0;",
-                      1,
-                  ),
-                  (
-                      ".shell{height:calc(100svh - 4rem);height:calc(100dvh - 4rem);min-height:0;border:0;",
-                      ".shell{height:100dvh;min-height:0;border:0;",
-                      1,
-                  ),
-              ],
-              Path("src/components/reel-card.tsx"): [
-                  (
-                      "h-[100dvh] md:h-[calc(100dvh-1.5rem)]",
-                      "h-[100dvh]",
-                      1,
-                  ),
-              ],
-              Path("src/app/messages/[id]/page.tsx"): [
-                  (
-                      "  const { user } = useAuth();\n",
-                      "  const { user } = useAuth();\n  const authenticatedUserId = user?.id;\n",
-                      1,
-                  ),
-                  ("    if (!user) return;\n", "    if (!authenticatedUserId) return;\n", 1),
-                  ("msg.senderId !== user.id", "msg.senderId !== authenticatedUserId", 1),
-                  ("t.userId !== user.id", "t.userId !== authenticatedUserId", 1),
-                  ("  }, [id, user]);", "  }, [id, authenticatedUserId]);", 1),
-              ],
+          test -f package-lock.json || {
+            echo "package-lock.json is missing; npm ci cannot run reproducibly."
+            exit 1
           }
+          npm ci
 
-          planned = {}
-          errors = []
-          for path, replacements in changes.items():
-              if not path.is_file():
-                  errors.append(f"Missing required file: {path}")
-                  continue
-              original = path.read_text(encoding="utf-8")
-              updated = original
-              for old, new, expected_count in replacements:
-                  count = updated.count(old)
-                  if count != expected_count:
-                      errors.append(
-                          f"{path}: expected {expected_count} occurrence(s), found {count} "
-                          f"for snippet: {old!r}"
-                      )
-                  else:
-                      updated = updated.replace(old, new)
-              planned[path] = updated
-
-          if errors:
-              print("Patch stopped; no files were changed:")
-              for error in errors:
-                  print(f" - {error}")
-              sys.exit(1)
-
-          for path, updated in planned.items():
-              path.write_text(updated, encoding="utf-8")
-              print(f"Updated {path}")
-          print("All three source patches applied.")
-          PY
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Confirm disposable PostgreSQL is ready
+      - name: Verify PostgreSQL readiness
+        id: postgres
+        if: always() && steps.install.outcome == 'success'
+        continue-on-error: true
+        env:
+          PGPASSWORD: postgres
         run: |
           for attempt in {1..30}; do
             if pg_isready -h localhost -p 5432 -U postgres -d postgres; then
@@ -131,27 +73,66 @@ jobs:
           done
           echo "PostgreSQL did not become ready."
           exit 1
-        env:
-          PGPASSWORD: postgres
 
-      - name: Run type checks
+      - name: ESLint
+        id: lint
+        if: always() && steps.install.outcome == 'success'
+        continue-on-error: true
+        run: npm run lint
+
+      - name: TypeScript typecheck
+        id: typecheck
+        if: always() && steps.install.outcome == 'success'
+        continue-on-error: true
         run: npm run typecheck
 
-      - name: Run database and unit tests
+      - name: Unit and PostgreSQL integration tests
+        id: tests
+        if: always() && steps.install.outcome == 'success' && steps.postgres.outcome == 'success'
+        continue-on-error: true
         run: npm test
 
-      - name: Build production app
+      - name: Production build
+        id: build
+        if: always() && steps.install.outcome == 'success'
+        continue-on-error: true
         run: npm run build
 
-      - name: Commit and push verified fixes
+      - name: Diagnostics summary
+        id: summary
+        if: always()
         shell: bash
+        env:
+          INSTALL_RESULT: ${{ steps.install.outcome }}
+          POSTGRES_RESULT: ${{ steps.postgres.outcome }}
+          LINT_RESULT: ${{ steps.lint.outcome }}
+          TYPECHECK_RESULT: ${{ steps.typecheck.outcome }}
+          TEST_RESULT: ${{ steps.tests.outcome }}
+          BUILD_RESULT: ${{ steps.build.outcome }}
         run: |
-          if git diff --quiet; then
-            echo "No changes were necessary."
-            exit 0
+          {
+            echo "## VYRAL diagnostics"
+            echo
+            echo "| Check | Result |"
+            echo "|---|---|"
+            echo "| npm ci | ${INSTALL_RESULT} |"
+            echo "| PostgreSQL service | ${POSTGRES_RESULT} |"
+            echo "| ESLint | ${LINT_RESULT} |"
+            echo "| TypeScript | ${TYPECHECK_RESULT} |"
+            echo "| Unit + database tests | ${TEST_RESULT} |"
+            echo "| Production build | ${BUILD_RESULT} |"
+            echo
+            echo "This workflow is diagnostic-only. It does not edit files, commit, push, deploy, or connect to production."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [[ "$INSTALL_RESULT" != "success" ||
+                "$POSTGRES_RESULT" != "success" ||
+                "$LINT_RESULT" != "success" ||
+                "$TYPECHECK_RESULT" != "success" ||
+                "$TEST_RESULT" != "success" ||
+                "$BUILD_RESULT" != "success" ]]; then
+            echo "One or more diagnostics failed or did not run. Review the corresponding step logs."
+            exit 1
           fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add "src/app/messages/[id]/chat.module.css" "src/app/messages/[id]/page.tsx" "src/components/reel-card.tsx"
-          git commit -m "Fix mobile viewport sizing and conversation auth typing"
-          git push origin HEAD:main
+
+          echo "All configured diagnostics passed."
