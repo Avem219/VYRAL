@@ -1,0 +1,117 @@
+name: Repair VYRAL mobile UI
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: vyral-mobile-ui-repair
+  cancel-in-progress: false
+
+jobs:
+  repair-and-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Validate and apply UI fixes
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import sys
+
+          changes = {
+              Path("src/app/messages/[id]/chat.module.css"): [
+                  (
+                      ".shell{height:calc(100svh - 4rem);min-height:480px;",
+                      ".shell{height:100dvh;min-height:0;",
+                      1,
+                  ),
+                  (
+                      ".shell{height:calc(100svh - 4rem);height:calc(100dvh - 4rem);min-height:0;border:0;",
+                      ".shell{height:100dvh;min-height:0;border:0;",
+                      1,
+                  ),
+              ],
+              Path("src/components/reel-card.tsx"): [
+                  (
+                      "h-[100dvh] md:h-[calc(100dvh-1.5rem)]",
+                      "h-[100dvh]",
+                      1,
+                  ),
+              ],
+          }
+
+          # Validate every target before writing anything, preventing partial edits.
+          planned = {}
+          errors = []
+          for path, replacements in changes.items():
+              if not path.is_file():
+                  errors.append(f"Missing required file: {path}")
+                  continue
+
+              original = path.read_text(encoding="utf-8")
+              updated = original
+              for old, new, expected_count in replacements:
+                  count = updated.count(old)
+                  if count != expected_count:
+                      errors.append(
+                          f"{path}: expected {expected_count} occurrence(s), found {count} "
+                          f"for snippet: {old}"
+                      )
+                  else:
+                      updated = updated.replace(old, new)
+
+              planned[path] = updated
+
+          if errors:
+              print("Patch stopped; no files were changed:")
+              for error in errors:
+                  print(f" - {error}")
+              sys.exit(1)
+
+          for path, updated in planned.items():
+              path.write_text(updated, encoding="utf-8")
+              print(f"Updated {path}")
+
+          print("Both UI fixes applied successfully.")
+          PY
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run type checks
+        run: npm run typecheck
+
+      - name: Run tests
+        run: npm test
+
+      - name: Build production app
+        run: npm run build
+
+      - name: Commit and push verified fixes
+        shell: bash
+        run: |
+          if git diff --quiet; then
+            echo "No changes were necessary."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "src/app/messages/[id]/chat.module.css" "src/components/reel-card.tsx"
+          git commit -m "Fix mobile chat and reels viewport sizing"
+          git push origin HEAD:main
