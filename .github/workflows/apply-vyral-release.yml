@@ -40,7 +40,7 @@ jobs:
       NODE_OPTIONS: --max-old-space-size=4096
 
     steps:
-      - name: Check out the current main branch
+      - name: Check out main
         uses: actions/checkout@v4
         with:
           ref: main
@@ -53,7 +53,7 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Validate and safely apply the uploaded ZIP
+      - name: Validate and safely apply uploaded ZIP
         shell: bash
         run: |
           set -euo pipefail
@@ -61,7 +61,6 @@ jobs:
           from pathlib import Path, PurePosixPath
           import hashlib
           import json
-          import shutil
           import stat
           import subprocess
           import sys
@@ -70,77 +69,123 @@ jobs:
 
           root = Path.cwd().resolve()
           archive = root / "VYRAL-PRODUCTION-UPDATE.zip"
+
           if not archive.is_file():
-              raise SystemExit("VYRAL-PRODUCTION-UPDATE.zip is missing from the repository root.")
+              raise SystemExit("VYRAL-PRODUCTION-UPDATE.zip is missing.")
 
           with zipfile.ZipFile(archive) as zf:
               bad = zf.testzip()
               if bad:
-                  raise SystemExit(f"ZIP integrity check failed at: {bad}")
+                  raise SystemExit(f"ZIP integrity failure: {bad}")
+
               manifest = json.loads(zf.read("__release/manifest.json"))
+
               if manifest.get("repository") != "Avem219/VYRAL":
-                  raise SystemExit("This update package is not intended for Avem219/VYRAL.")
-              if not manifest.get("files"):
-                  raise SystemExit("Release manifest contains no payload files.")
+                  raise SystemExit("Incorrect repository in release manifest.")
+
+              files = manifest.get("files")
+              if not isinstance(files, dict) or not files:
+                  raise SystemExit("Release manifest contains no files.")
+
               base_commit = manifest.get("base_commit", "")
-              if len(base_commit) != 40 or any(ch not in "0123456789abcdef" for ch in base_commit):
-                  raise SystemExit("Release manifest has no valid 40-character base commit.")
+              if len(base_commit) != 40 or any(
+                  ch not in "0123456789abcdef" for ch in base_commit
+              ):
+                  raise SystemExit("Invalid base commit.")
+
               ancestor = subprocess.run(
                   ["git", "merge-base", "--is-ancestor", base_commit, "HEAD"],
                   cwd=root,
                   check=False,
               )
               if ancestor.returncode != 0:
-                  raise SystemExit("This ZIP targets a different repository history. Update its base before applying.")
+                  raise SystemExit("ZIP targets a different repository history.")
 
               entries = set(zf.namelist())
+
               if "__release/patch_latest_source.py" not in entries:
-                  raise SystemExit("The safe patch script is missing from the ZIP.")
-              expected = {"payload/" + p for p in manifest["files"]}
+                  raise SystemExit("Release patch script is missing.")
+
+              expected = {"payload/" + p for p in files}
               if not expected.issubset(entries):
-                  raise SystemExit("ZIP is missing one or more manifest-listed payload files.")
+                  raise SystemExit("ZIP is missing manifest-listed files.")
 
               for info in zf.infolist():
                   name = info.filename
                   if name.startswith("/") or "\\" in name:
                       raise SystemExit(f"Unsafe archive path: {name}")
+
                   parts = PurePosixPath(name).parts
                   if any(part in ("", ".", "..") for part in parts):
                       raise SystemExit(f"Unsafe archive path: {name}")
+
                   if stat.S_ISLNK(info.external_attr >> 16):
-                      raise SystemExit(f"Symlinks are not permitted in the update ZIP: {name}")
-                  if not (name.startswith("payload/") or name.startswith("__release/")):
-                      raise SystemExit(f"Unexpected file outside release payload: {name}")
+                      raise SystemExit(f"Symlink rejected: {name}")
 
-              payload_names = {n.removeprefix("payload/") for n in entries if n.startswith("payload/") and not n.endswith("/")}
-              if payload_names != set(manifest["files"]):
-                  raise SystemExit("Payload contents do not exactly match the release manifest.")
+                  if not (
+                      name.startswith("payload/")
+                      or name.startswith("__release/")
+                  ):
+                      raise SystemExit(f"Unexpected ZIP entry: {name}")
 
-              for relative, metadata in manifest["files"].items():
+              payload_names = {
+                  n.removeprefix("payload/")
+                  for n in entries
+                  if n.startswith("payload/") and not n.endswith("/")
+              }
+
+              if payload_names != set(files):
+                  raise SystemExit("Payload does not match release manifest.")
+
+              for relative, metadata in files.items():
                   data = zf.read("payload/" + relative)
-                  if len(data) != metadata["size"]:
-                      raise SystemExit(f"Size mismatch for {relative}")
-                  if hashlib.sha256(data).hexdigest() != metadata["sha256"]:
-                      raise SystemExit(f"SHA-256 mismatch for {relative}")
 
-              # Copy only listed application files; never touch .git or .github.
-              for relative in sorted(manifest["files"]):
+                  if len(data) != metadata["size"]:
+                      raise SystemExit(f"Size mismatch: {relative}")
+
+                  if hashlib.sha256(data).hexdigest() != metadata["sha256"]:
+                      raise SystemExit(f"SHA-256 mismatch: {relative}")
+
+              for relative in sorted(files):
                   target_rel = PurePosixPath(relative)
-                  if target_rel.is_absolute() or any(p in ("", ".", "..") for p in target_rel.parts):
-                      raise SystemExit(f"Unsafe destination path: {relative}")
-                  if target_rel.parts[0] in {".git", ".github", "node_modules"}:
-                      raise SystemExit(f"Protected repository path cannot be overwritten: {relative}")
-                  target = (root / Path(*target_rel.parts)).resolve()
+
+                  if target_rel.is_absolute() or any(
+                      p in ("", ".", "..") for p in target_rel.parts
+                  ):
+                      raise SystemExit(f"Unsafe destination: {relative}")
+
+                  if target_rel.parts[0] in {
+                      ".git", ".github", "node_modules"
+                  }:
+                      raise SystemExit(
+                          f"Protected repository path: {relative}"
+                      )
+
+                  target = (
+                      root / Path(*target_rel.parts)
+                  ).resolve()
+
                   if root not in target.parents:
-                      raise SystemExit(f"Destination escapes repository: {relative}")
+                      raise SystemExit(
+                          f"Destination escapes repository: {relative}"
+                      )
+
                   target.parent.mkdir(parents=True, exist_ok=True)
                   target.write_bytes(zf.read("payload/" + relative))
 
-              patcher = Path(tempfile.gettempdir()) / "vyral-patch-latest-source.py"
-              patcher.write_bytes(zf.read("__release/patch_latest_source.py"))
+              patcher = (
+                  Path(tempfile.gettempdir())
+                  / "vyral-patch-latest-source.py"
+              )
+              patcher.write_bytes(
+                  zf.read("__release/patch_latest_source.py")
+              )
 
-          subprocess.run([sys.executable, str(patcher)], cwd=root, check=True)
-          archive.unlink()
+          subprocess.run(
+              [sys.executable, str(patcher)],
+              cwd=root,
+              check=True,
+          )
 
           required = [
               "src/components/vyral-mark.tsx",
@@ -150,17 +195,48 @@ jobs:
               "src/app/layout.tsx",
               "public/brand/vyral-mark.svg",
           ]
-          missing = [name for name in required if not (root / name).is_file()]
+
+          missing = [
+              name for name in required
+              if not (root / name).is_file()
+          ]
+
           if missing:
-              raise SystemExit("Release validation failed; missing: " + ", ".join(missing))
-          print(f"Applied and integrity-checked {len(manifest['files'])} files from {manifest['version']}.")
+              raise SystemExit(
+                  "Release validation failed: " + ", ".join(missing)
+              )
+
+          archive.unlink()
+
+          print(
+              f"Applied and integrity-checked "
+              f"{len(files)} release files."
+          )
           PY
 
-      - name: Install locked dependencies
-        run: npm ci
+      - name: Pin compatible Drizzle versions and regenerate lockfile
+        run: |
+          npm install --save-exact drizzle-orm@0.45.4
+          npm install --save-dev --save-exact drizzle-kit@0.31.11
 
-      - name: Apply database migrations to the CI database
-        run: npx drizzle-kit migrate
+      - name: Verify clean locked installation
+        run: npm ci --include=dev
+
+      - name: Verify installed Drizzle versions
+        run: |
+          npm ls drizzle-orm drizzle-kit
+          node -e "
+            const orm = require('drizzle-orm/package.json').version;
+            const kit = require('drizzle-kit/package.json').version;
+            if (orm !== '0.45.4' || kit !== '0.31.11') {
+              console.error({orm, kit});
+              process.exit(1);
+            }
+            console.log('Drizzle versions verified:', orm, kit);
+          "
+
+      - name: Apply migrations to isolated CI database
+        run: npm exec -- drizzle-kit migrate
 
       - name: TypeScript verification
         run: npm run typecheck
@@ -169,7 +245,21 @@ jobs:
         run: npm run lint
 
       - name: Automated test suite
-        run: npm test
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -d '' test_files < <(
+            find src -type f \
+              \( -name '*.test.ts' -o -name '*.spec.ts' \) \
+              -print0 | sort -z
+          )
+
+          if (( ${#test_files[@]} == 0 )); then
+            echo "No test files found." >&2
+            exit 1
+          fi
+
+          node --import tsx --test "${test_files[@]}"
 
       - name: Production build verification
         run: npm run build
@@ -177,17 +267,23 @@ jobs:
       - name: Check patch formatting
         run: git diff --check
 
-      - name: Commit verified VYRAL update to main
+      - name: Commit verified release and dependency updates
         shell: bash
         run: |
           set -euo pipefail
+
           git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.email \
+            "41898282+github-actions[bot]@users.noreply.github.com"
+
           git add -A
+
           if git diff --cached --quiet; then
             echo "No changes to commit."
             exit 0
           fi
-          git commit -m "Release VYRAL brand and Reels finishing update"
+
+          git commit -m "Release VYRAL update and verify dependencies"
           git push origin HEAD:main
-          echo "Changes committed to main. The connected Railway service should begin its normal GitHub-source deployment."
+
+          echo "Verified changes pushed to main."
