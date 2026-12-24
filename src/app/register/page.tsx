@@ -5,6 +5,9 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "@/components/auth-context";
 import { Field } from "@/components/ui";
+import styles from "../login/login.module.css";
+import { VyralMark } from "@/components/vyral-mark";
+import { AuthReveal } from "@/components/auth-reveal";
 
 export default function RegisterPage() {
   const [displayName, setDisplayName] = useState("");
@@ -33,64 +36,46 @@ export default function RegisterPage() {
       }
       await refresh();
       router.push("/");
+    } catch {
+      setError("We couldn't reach VYRAL. Check your connection and try again.");
     } finally {
       setSubmitting(false);
     }
   }
 
-  return (
-    <div className="min-h-screen flex items-center justify-center px-4 py-10">
-      <div className="w-full max-w-sm">
-        <div className="flex flex-col items-center mb-8">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/brand/vyral-logo.png" alt="VYRAL" className="w-40 h-40 object-contain" />
-          <h1 className="mt-4 text-xl font-semibold tracking-tight">Create your VYRAL identity</h1>
-          <p className="text-steel text-sm mt-1 text-center">Your world. Connected.</p>
+  return <main className={`${styles.page} vyral-auth-page`}>
+    <AuthReveal />
+    <div className={styles.ambient}/>
+    <section className={styles.layout}>
+      <div className={styles.brandSide}>
+        <div className={styles.brandTop}><VyralMark size={30} /><span>VYRAL</span></div>
+        <div className={styles.brandCopy}>
+          <p className={styles.eyebrow}>VYRAL</p>
+          <h1>Discover. Express. Connect.</h1>
+          <p>Build your place in a social universe made for discovery, expression and real connections.</p>
         </div>
-
-        <form onSubmit={onSubmit} className="vy-panel vy-chamfer p-6 space-y-4">
-          <Field label="Display name">
-            <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} required autoFocus className="vy-input" />
-          </Field>
-          <Field label="Username">
-            <input
-              value={username}
-              onChange={(e) => setUsername(e.target.value.replace(/\s/g, ""))}
-              required
-              pattern="[a-zA-Z0-9_]+"
-              minLength={3}
-              maxLength={24}
-              className="vy-input"
-            />
-          </Field>
-          <Field label="Email">
-            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required className="vy-input" />
-          </Field>
-          <Field label="Password">
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              minLength={8}
-              className="vy-input"
-            />
-          </Field>
-
-          {error && <p className="text-sm text-crimson">{error}</p>}
-
-          <button type="submit" disabled={submitting} className="vy-btn-primary w-full">
-            {submitting ? "Creating account…" : "Create account"}
-          </button>
-        </form>
-
-        <p className="text-center text-sm text-steel mt-6">
-          Already on VYRAL?{" "}
-          <Link href="/login" className="text-offwhite hover:text-crimson transition-colors">
-            Sign in
-          </Link>
-        </p>
+        <div className={styles.signalGraphic} aria-hidden="true"><span className={styles.signalRing}/><span className={styles.signalRing2}/><span className={styles.signalCore}><VyralMark size={60} /></span><i className={styles.signalNodeOne}/><i className={styles.signalNodeTwo}/><i className={styles.signalNodeThree}/></div>
+        <span className={styles.brandFoot}>DISCOVER · EXPRESS · CONNECT</span>
       </div>
-    </div>
-  );
+
+      <div className={styles.formSide}>
+        <div className={styles.formCard}>
+          <div className={styles.mobileBrand}><VyralMark size={30} /><span>VYRAL</span></div>
+          <p className={styles.formEyebrow}>JOIN THE UNIVERSE</p>
+          <h2>Create your identity.</h2>
+          <p className={styles.formSub}>A few details, then your next chapter begins.</p>
+          <form onSubmit={onSubmit} className={styles.form}>
+            <Field label="Display name"><input value={displayName} onChange={e=>setDisplayName(e.target.value)} required maxLength={60} autoComplete="name" className="vy-input" placeholder="How people know you"/></Field>
+            <Field label="Username"><input value={username} onChange={e=>setUsername(e.target.value.replace(/\s/g,""))} required pattern="[a-zA-Z0-9_]+" minLength={3} maxLength={24} autoComplete="username" className="vy-input" placeholder="Choose a unique username"/></Field>
+            <Field label="Email address"><input type="email" value={email} onChange={e=>setEmail(e.target.value)} required maxLength={254} autoComplete="email" className="vy-input" placeholder="you@example.com"/></Field>
+            <Field label="Password"><input type="password" value={password} onChange={e=>setPassword(e.target.value)} required minLength={8} maxLength={72} autoComplete="new-password" className="vy-input" placeholder="At least 8 characters"/></Field>
+            {error&&<p className={styles.error} role="alert">{error}</p>}
+            <button type="submit" disabled={submitting} className={styles.submit}>{submitting?"Creating your account…":"Create account"}<span aria-hidden="true">→</span></button>
+          </form>
+          <p className={styles.switch}>Already on VYRAL? <Link href="/login">Sign in</Link></p>
+          <p className={styles.terms}>Use a valid email address and keep your account credentials secure.</p>
+        </div>
+      </div>
+    </section>
+  </main>;
 }

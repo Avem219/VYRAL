@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db, schema } from "@/db";
-import { eq, and } from "drizzle-orm";
+import { eq, and, gte } from "drizzle-orm";
 import { requireUser } from "@/lib/require-auth";
 import { canViewReel } from "@/lib/comments";
 
@@ -21,7 +21,25 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!parsed.success) return NextResponse.json({ error: "Invalid input" }, { status: 400 });
 
   if (parsed.data.action === "view") {
-    await db.insert(schema.contentViews).values({ targetType: "reel", targetId: id, viewerId: user.id });
+    // Do not count self-views. Count at most one view per signed-in viewer,
+    // per Reel, per 24-hour feature window to reduce replay inflation.
+    if (reel.authorId !== user.id) {
+      const FEATURE_WINDOW_MS = 24 * 60 * 60 * 1000;
+      const activeWindowStart = new Date(Math.floor(Date.now() / FEATURE_WINDOW_MS) * FEATURE_WINDOW_MS).toISOString();
+      const [existingView] = await db
+        .select({ id: schema.contentViews.id })
+        .from(schema.contentViews)
+        .where(and(
+          eq(schema.contentViews.targetType, "reel"),
+          eq(schema.contentViews.targetId, id),
+          eq(schema.contentViews.viewerId, user.id),
+          gte(schema.contentViews.viewedAt, activeWindowStart),
+        ))
+        .limit(1);
+      if (!existingView) {
+        await db.insert(schema.contentViews).values({ targetType: "reel", targetId: id, viewerId: user.id });
+      }
+    }
   } else if (parsed.data.action === "like") {
     await db
       .insert(schema.reactions)

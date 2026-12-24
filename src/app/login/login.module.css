@@ -44,3 +44,15 @@
 @media(max-width:820px){.layout{display:block;padding:0;min-height:100svh}.brandSide{display:none}.formSide{min-height:100svh;padding:22px 16px}.formCard{max-width:460px;padding:28px 23px;border-radius:22px}.mobileBrand{display:flex}.formSub{margin-bottom:25px}}
 @media(max-width:380px){.formSide{padding:14px 10px}.formCard{padding:24px 18px}.formCard h2{font-size:27px}}
 @media(prefers-reduced-motion:reduce){.intro,.introMark,.introLine{animation:none}.intro{display:none}}
+
+/* VYRAL identity pass: monochrome crimson details and expanding mark reveal. */
+.eyebrow, .formEyebrow { color: #c91f32; }
+.ambient { background: radial-gradient(ellipse at 12% 20%, rgba(201,31,50,.10), transparent 38%), radial-gradient(ellipse at 88% 82%, rgba(201,31,50,.06), transparent 34%); }
+.brandSide { background: #101114; }
+.signalRing, .signalRing2 { border-color: rgba(201,31,50,.48); }
+.signalNodeOne, .signalNodeTwo, .signalNodeThree { background: #c91f32; box-shadow: 0 0 18px rgba(201,31,50,.7); }
+.introMark { border-color: rgba(201,31,50,.8); box-shadow: 0 0 55px rgba(201,31,50,.28); }
+.introLine { background: linear-gradient(90deg, transparent, #c91f32, transparent); }
+.introMark svg { color: #fff !important; animation: vyral-intro-surge 1.22s cubic-bezier(.16,.78,.18,1) .18s forwards; }
+.intro { animation: introOut .65s ease 1.25s forwards; }
+@keyframes vyral-intro-surge { 0% { transform: scale(.78); opacity: 0; } 18% { transform: scale(1); opacity: 1; } 72% { transform: scale(11); opacity: .62; } 100% { transform: scale(20); opacity: 0; } }
