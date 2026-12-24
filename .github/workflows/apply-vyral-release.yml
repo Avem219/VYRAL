@@ -1,3 +1,4 @@
+
 name: Apply and verify VYRAL release update
 
 on:
@@ -12,9 +13,9 @@ concurrency:
 
 jobs:
   apply-verify-commit:
-    name: Apply overlay, verify, and commit
+    name: Apply, verify and commit VYRAL release
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
 
     services:
       postgres:
@@ -38,8 +39,13 @@ jobs:
       NEXT_PUBLIC_APP_URL: https://vyral-api-production.up.railway.app
       NEXT_TELEMETRY_DISABLED: "1"
       NODE_OPTIONS: --max-old-space-size=4096
+      NPM_CONFIG_INCLUDE: dev
 
     steps:
+      # --------------------------------------------------
+      # 1. CHECKOUT
+      # --------------------------------------------------
+
       - name: Check out main
         uses: actions/checkout@v4
         with:
@@ -53,10 +59,30 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Verify repository state
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          test "$(git branch --show-current)" = "main"
+
+          if [[ -n "$(git status --porcelain)" ]]; then
+            echo "Repository must be clean before applying the release."
+            git status --short
+            exit 1
+          fi
+
+          echo "Repository checkout verified."
+
+      # --------------------------------------------------
+      # 2. VALIDATE AND APPLY RELEASE ZIP
+      # --------------------------------------------------
+
       - name: Validate and safely apply uploaded ZIP
         shell: bash
         run: |
           set -euo pipefail
+
           python3 <<'PY'
           from pathlib import Path, PurePosixPath
           import hashlib
@@ -71,95 +97,191 @@ jobs:
           archive = root / "VYRAL-PRODUCTION-UPDATE.zip"
 
           if not archive.is_file():
-              raise SystemExit("VYRAL-PRODUCTION-UPDATE.zip is missing.")
+              raise SystemExit(
+                  "VYRAL-PRODUCTION-UPDATE.zip is missing."
+              )
 
           with zipfile.ZipFile(archive) as zf:
               bad = zf.testzip()
-              if bad:
-                  raise SystemExit(f"ZIP integrity failure: {bad}")
 
-              manifest = json.loads(zf.read("__release/manifest.json"))
+              if bad:
+                  raise SystemExit(
+                      f"ZIP integrity failure: {bad}"
+                  )
+
+              try:
+                  manifest = json.loads(
+                      zf.read("__release/manifest.json")
+                  )
+              except Exception as exc:
+                  raise SystemExit(
+                      f"Invalid release manifest: {exc}"
+                  )
 
               if manifest.get("repository") != "Avem219/VYRAL":
-                  raise SystemExit("Incorrect repository in release manifest.")
+                  raise SystemExit(
+                      "Incorrect repository in release manifest."
+                  )
 
               files = manifest.get("files")
+
               if not isinstance(files, dict) or not files:
-                  raise SystemExit("Release manifest contains no files.")
+                  raise SystemExit(
+                      "Release manifest contains no files."
+                  )
 
               base_commit = manifest.get("base_commit", "")
-              if len(base_commit) != 40 or any(
-                  ch not in "0123456789abcdef" for ch in base_commit
+
+              if (
+                  not isinstance(base_commit, str)
+                  or len(base_commit) != 40
+                  or any(
+                      ch not in "0123456789abcdef"
+                      for ch in base_commit
+                  )
               ):
                   raise SystemExit("Invalid base commit.")
 
               ancestor = subprocess.run(
-                  ["git", "merge-base", "--is-ancestor", base_commit, "HEAD"],
+                  [
+                      "git",
+                      "merge-base",
+                      "--is-ancestor",
+                      base_commit,
+                      "HEAD",
+                  ],
                   cwd=root,
                   check=False,
               )
+
               if ancestor.returncode != 0:
-                  raise SystemExit("ZIP targets a different repository history.")
+                  raise SystemExit(
+                      "ZIP targets a different repository history."
+                  )
 
               entries = set(zf.namelist())
 
               if "__release/patch_latest_source.py" not in entries:
-                  raise SystemExit("Release patch script is missing.")
+                  raise SystemExit(
+                      "Release patch script is missing."
+                  )
 
-              expected = {"payload/" + p for p in files}
+              expected = {
+                  "payload/" + path for path in files
+              }
+
               if not expected.issubset(entries):
-                  raise SystemExit("ZIP is missing manifest-listed files.")
+                  raise SystemExit(
+                      "ZIP is missing manifest-listed files."
+                  )
 
               for info in zf.infolist():
                   name = info.filename
-                  if name.startswith("/") or "\\" in name:
-                      raise SystemExit(f"Unsafe archive path: {name}")
+
+                  if (
+                      name.startswith("/")
+                      or "\\" in name
+                  ):
+                      raise SystemExit(
+                          f"Unsafe archive path: {name}"
+                      )
 
                   parts = PurePosixPath(name).parts
-                  if any(part in ("", ".", "..") for part in parts):
-                      raise SystemExit(f"Unsafe archive path: {name}")
 
-                  if stat.S_ISLNK(info.external_attr >> 16):
-                      raise SystemExit(f"Symlink rejected: {name}")
+                  if any(
+                      part in ("", ".", "..")
+                      for part in parts
+                  ):
+                      raise SystemExit(
+                          f"Unsafe archive path: {name}"
+                      )
+
+                  if stat.S_ISLNK(
+                      info.external_attr >> 16
+                  ):
+                      raise SystemExit(
+                          f"Symlink rejected: {name}"
+                      )
 
                   if not (
                       name.startswith("payload/")
                       or name.startswith("__release/")
                   ):
-                      raise SystemExit(f"Unexpected ZIP entry: {name}")
+                      raise SystemExit(
+                          f"Unexpected ZIP entry: {name}"
+                      )
 
               payload_names = {
-                  n.removeprefix("payload/")
-                  for n in entries
-                  if n.startswith("payload/") and not n.endswith("/")
+                  name.removeprefix("payload/")
+                  for name in entries
+                  if name.startswith("payload/")
+                  and not name.endswith("/")
               }
 
               if payload_names != set(files):
-                  raise SystemExit("Payload does not match release manifest.")
+                  raise SystemExit(
+                      "Payload does not match release manifest."
+                  )
 
               for relative, metadata in files.items():
+                  if (
+                      not isinstance(relative, str)
+                      or "\\" in relative
+                      or not isinstance(metadata, dict)
+                  ):
+                      raise SystemExit(
+                          f"Invalid manifest entry: {relative}"
+                      )
+
+                  target_rel = PurePosixPath(relative)
+
+                  if (
+                      target_rel.is_absolute()
+                      or any(
+                          part in ("", ".", "..")
+                          for part in target_rel.parts
+                      )
+                      or target_rel.parts[0] in {
+                          ".git",
+                          ".github",
+                          "node_modules",
+                      }
+                  ):
+                      raise SystemExit(
+                          f"Protected or unsafe path: {relative}"
+                      )
+
+                  expected_size = metadata.get("size")
+                  expected_hash = metadata.get("sha256")
+
+                  if (
+                      not isinstance(expected_size, int)
+                      or expected_size < 0
+                      or not isinstance(expected_hash, str)
+                      or len(expected_hash) != 64
+                  ):
+                      raise SystemExit(
+                          f"Invalid file metadata: {relative}"
+                      )
+
                   data = zf.read("payload/" + relative)
 
-                  if len(data) != metadata["size"]:
-                      raise SystemExit(f"Size mismatch: {relative}")
+                  if len(data) != expected_size:
+                      raise SystemExit(
+                          f"Size mismatch: {relative}"
+                      )
 
-                  if hashlib.sha256(data).hexdigest() != metadata["sha256"]:
-                      raise SystemExit(f"SHA-256 mismatch: {relative}")
+                  actual_hash = hashlib.sha256(
+                      data
+                  ).hexdigest()
+
+                  if actual_hash != expected_hash:
+                      raise SystemExit(
+                          f"SHA-256 mismatch: {relative}"
+                      )
 
               for relative in sorted(files):
                   target_rel = PurePosixPath(relative)
-
-                  if target_rel.is_absolute() or any(
-                      p in ("", ".", "..") for p in target_rel.parts
-                  ):
-                      raise SystemExit(f"Unsafe destination: {relative}")
-
-                  if target_rel.parts[0] in {
-                      ".git", ".github", "node_modules"
-                  }:
-                      raise SystemExit(
-                          f"Protected repository path: {relative}"
-                      )
 
                   target = (
                       root / Path(*target_rel.parts)
@@ -170,15 +292,24 @@ jobs:
                           f"Destination escapes repository: {relative}"
                       )
 
-                  target.parent.mkdir(parents=True, exist_ok=True)
-                  target.write_bytes(zf.read("payload/" + relative))
+                  target.parent.mkdir(
+                      parents=True,
+                      exist_ok=True,
+                  )
+
+                  target.write_bytes(
+                      zf.read("payload/" + relative)
+                  )
 
               patcher = (
                   Path(tempfile.gettempdir())
                   / "vyral-patch-latest-source.py"
               )
+
               patcher.write_bytes(
-                  zf.read("__release/patch_latest_source.py")
+                  zf.read(
+                      "__release/patch_latest_source.py"
+                  )
               )
 
           subprocess.run(
@@ -197,13 +328,15 @@ jobs:
           ]
 
           missing = [
-              name for name in required
+              name
+              for name in required
               if not (root / name).is_file()
           ]
 
           if missing:
               raise SystemExit(
-                  "Release validation failed: " + ", ".join(missing)
+                  "Release validation failed: "
+                  + ", ".join(missing)
               )
 
           archive.unlink()
@@ -214,29 +347,124 @@ jobs:
           )
           PY
 
-      - name: Pin compatible Drizzle versions and regenerate lockfile
-        run: |
-          npm install --save-exact drizzle-orm@0.45.4
-          npm install --save-dev --save-exact drizzle-kit@0.31.11
+      # --------------------------------------------------
+      # 3. PIN DRIZZLE DEPENDENCIES
+      # --------------------------------------------------
 
-      - name: Verify clean locked installation
+      - name: Set exact Drizzle dependency versions
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          npm pkg set \
+            'dependencies.drizzle-orm=0.45.4' \
+            'devDependencies.drizzle-kit=0.31.11'
+
+          npm install \
+            --include=dev \
+            --package-lock-only \
+            --ignore-scripts
+
+      - name: Verify package declarations
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          node <<'NODE'
+          const fs = require("node:fs");
+
+          const pkg = JSON.parse(
+            fs.readFileSync("package.json", "utf8")
+          );
+
+          const expected = {
+            orm: pkg.dependencies?.["drizzle-orm"],
+            kit: pkg.devDependencies?.["drizzle-kit"],
+          };
+
+          if (expected.orm !== "0.45.4") {
+            throw new Error(
+              `Unexpected drizzle-orm declaration: ${expected.orm}`
+            );
+          }
+
+          if (expected.kit !== "0.31.11") {
+            throw new Error(
+              `Unexpected drizzle-kit declaration: ${expected.kit}`
+            );
+          }
+
+          console.log("Drizzle package declarations verified.");
+          NODE
+
+      # --------------------------------------------------
+      # 4. CLEAN DEPENDENCY INSTALLATION
+      # --------------------------------------------------
+
+      - name: Install dependencies from lockfile
         run: npm ci --include=dev
 
-      - name: Verify installed Drizzle versions
+      - name: Verify installed Drizzle packages
+        shell: bash
         run: |
-          npm ls drizzle-orm drizzle-kit
-          node -e "
-            const orm = require('drizzle-orm/package.json').version;
-            const kit = require('drizzle-kit/package.json').version;
-            if (orm !== '0.45.4' || kit !== '0.31.11') {
-              console.error({orm, kit});
-              process.exit(1);
+          set -euo pipefail
+
+          npm ls --depth=0 drizzle-orm drizzle-kit
+
+          node <<'NODE'
+          const { execFileSync } = require(
+            "node:child_process"
+          );
+
+          const tree = JSON.parse(
+            execFileSync(
+              "npm",
+              ["ls", "--json", "--depth=0"],
+              { encoding: "utf8" }
+            )
+          );
+
+          const expected = {
+            "drizzle-orm": "0.45.4",
+            "drizzle-kit": "0.31.11",
+          };
+
+          for (const [name, version] of Object.entries(expected)) {
+            const actual = tree.dependencies?.[name]?.version;
+
+            if (actual !== version) {
+              throw new Error(
+                `Expected ${name}@${version}; found ${actual ?? "missing"}`
+              );
             }
-            console.log('Drizzle versions verified:', orm, kit);
-          "
+          }
+
+          console.log(
+            "Both installed Drizzle versions verified."
+          );
+          NODE
+
+      # --------------------------------------------------
+      # 5. DATABASE MIGRATIONS
+      # --------------------------------------------------
+
+      - name: Verify CI PostgreSQL connection
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          pg_isready \
+            -h 127.0.0.1 \
+            -p 5432 \
+            -U vyral \
+            -d vyral_ci
 
       - name: Apply migrations to isolated CI database
         run: npm exec -- drizzle-kit migrate
+
+      # --------------------------------------------------
+      # 6. STATIC CODE VERIFICATION
+      # --------------------------------------------------
 
       - name: TypeScript verification
         run: npm run typecheck
@@ -244,10 +472,15 @@ jobs:
       - name: ESLint verification
         run: npm run lint
 
-      - name: Automated test suite
+      # --------------------------------------------------
+      # 7. AUTOMATED TESTS
+      # --------------------------------------------------
+
+      - name: Run complete source test suite
         shell: bash
         run: |
           set -euo pipefail
+
           mapfile -d '' test_files < <(
             find src -type f \
               \( -name '*.test.ts' -o -name '*.spec.ts' \) \
@@ -255,19 +488,46 @@ jobs:
           )
 
           if (( ${#test_files[@]} == 0 )); then
-            echo "No test files found." >&2
+            echo "No source test files found."
             exit 1
           fi
 
+          echo "Running ${#test_files[@]} test files."
+
           node --import tsx --test "${test_files[@]}"
 
-      - name: Production build verification
+      # --------------------------------------------------
+      # 8. PRODUCTION BUILD
+      # --------------------------------------------------
+
+      - name: Build production application
         run: npm run build
+
+      # --------------------------------------------------
+      # 9. REPOSITORY INTEGRITY
+      # --------------------------------------------------
 
       - name: Check patch formatting
         run: git diff --check
 
-      - name: Commit verified release and dependency updates
+      - name: Verify release files
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          test -f package.json
+          test -f package-lock.json
+          test -f drizzle.config.ts
+          test -d drizzle
+          test -d src
+
+          echo "Required release files verified."
+
+      # --------------------------------------------------
+      # 10. COMMIT VERIFIED CHANGES
+      # --------------------------------------------------
+
+      - name: Commit verified release
         shell: bash
         run: |
           set -euo pipefail
@@ -283,7 +543,9 @@ jobs:
             exit 0
           fi
 
-          git commit -m "Release VYRAL update and verify dependencies"
+          git commit \
+            -m "Apply and verify VYRAL production release"
+
           git push origin HEAD:main
 
-          echo "Verified changes pushed to main."
+          echo "Verified release committed and pushed to main."
