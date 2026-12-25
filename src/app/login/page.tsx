@@ -1,11 +1,13 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "@/components/auth-context";
 import { Field } from "@/components/ui";
 import { VyralMark } from "@/components/vyral-mark";
+import { VyralSplash } from "@/components/vyral-splash";
+import { VyralFeedSkeleton } from "@/components/vyral-skeleton";
 import styles from "./login.module.css";
 
 const OAUTH_ERROR_MESSAGES: Record<string, string> = {
@@ -19,7 +21,7 @@ const OAUTH_ERROR_MESSAGES: Record<string, string> = {
 };
 
 export default function LoginPage() {
-  return <Suspense fallback={<div className={styles.loading}>VYRAL</div>}><LoginPageInner /></Suspense>;
+  return <Suspense fallback={<VyralFeedSkeleton />}><LoginPageInner /></Suspense>;
 }
 
 function LoginPageInner() {
@@ -33,13 +35,12 @@ function LoginPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { refresh } = useAuth();
+  const completeSplash = useCallback(() => setShowIntro(false), []);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setShowIntro(false), 1900);
     fetch("/api/auth/oauth/config").then((r) => r.json()).then((d) => setGoogleAvailable(!!d.google)).catch(() => {});
     const oauthError = searchParams.get("error");
     if (oauthError) setError(OAUTH_ERROR_MESSAGES[oauthError] ?? "Something went wrong signing in.");
-    return () => window.clearTimeout(timer);
   }, [searchParams]);
 
   async function onSubmit(e: React.FormEvent) {
@@ -68,14 +69,7 @@ function LoginPageInner() {
 
   return (
     <main className={`${styles.page} vyral-auth-page`}>
-      {showIntro && (
-        <div className={styles.intro} aria-label="VYRAL">
-          <div className={styles.introMark}><VyralMark size={54} /></div>
-          <div className={styles.introWord}>VYRAL</div>
-          <div className={styles.introLine} />
-          <button className={styles.skipIntro} onClick={() => setShowIntro(false)}>Skip intro</button>
-        </div>
-      )}
+      {showIntro && <VyralSplash onComplete={completeSplash} />}
       <div className={styles.ambient} />
       <section className={styles.layout}>
         <div className={styles.brandSide}>

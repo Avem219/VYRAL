@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import "./vyral-release.css";
+import "./vyral-splash.css";
 import { NavRail } from "@/components/nav-rail";
 import { MobileNav } from "@/components/mobile-nav";
 import { AuthProvider } from "@/components/auth-context";

@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { Compass, Crosshair, Search, Users, X } from "lucide-react";
 import { useAuth } from "@/components/auth-context";
+import { VyralSkeleton } from "@/components/vyral-skeleton";
 
 export type ExploreNode = {
   id: string;
@@ -16,7 +17,7 @@ export type ExploreNode = {
   position: [number, number, number];
 };
 
-const UniverseScene = dynamic(() => import("@/components/universe-scene"), { ssr: false, loading: () => <CenteredNote text="Initializing universe…" /> });
+const UniverseScene = dynamic(() => import("@/components/universe-scene"), { ssr: false, loading: () => <UniverseLoadingSkeleton /> });
 
 function supportsWebGL() {
   try { const canvas = document.createElement("canvas"); return !!(canvas.getContext("webgl") || canvas.getContext("experimental-webgl")); } catch { return false; }
@@ -38,7 +39,7 @@ export default function ExplorePage() {
   const center = { displayName: profile?.displayName ?? user.username, username: user.username, avatarUrl: profile?.avatarUrl ?? null, accentColor: profile?.accentColor ?? "#e11d2e" };
 
   return <div className="relative h-[calc(100vh-0px)] w-full bg-void overflow-hidden">
-    {nodes === null ? <CenteredNote text="Mapping the universe…" /> : !webgl ? <FallbackGrid nodes={nodes} onSelect={setSelected} /> : <Suspense fallback={<CenteredNote text="Loading scene…" />}><UniverseScene nodes={nodes} center={center} paused={paused} onSelect={setSelected} /></Suspense>}
+    {nodes === null ? <UniverseLoadingSkeleton /> : !webgl ? <FallbackGrid nodes={nodes} onSelect={setSelected} /> : <Suspense fallback={<CenteredNote text="Loading scene…" />}><UniverseScene nodes={nodes} center={center} paused={paused} onSelect={setSelected} /></Suspense>}
 
     <div className="absolute top-5 left-5 md:top-7 md:left-7 z-10 pointer-events-none">
       <div className="vy-kicker flex items-center gap-2"><Compass size={12}/> VYRAL / Universe</div>
@@ -57,6 +58,17 @@ export default function ExplorePage() {
     </div>
 
     {selected && <IdentityPreview node={selected} onClose={() => setSelected(null)} />}
+  </div>;
+}
+
+function UniverseLoadingSkeleton() {
+  return <div className="min-h-[70vh] w-full grid place-items-center p-6" aria-label="Preparing Universe" aria-busy="true">
+    <div className="w-full max-w-sm grid justify-items-center gap-5">
+      <VyralSkeleton className="w-24 h-24 rounded-full" />
+      <VyralSkeleton className="w-40 h-3" />
+      <VyralSkeleton className="w-56 h-2" />
+      <div className="grid grid-cols-5 gap-4 mt-5">{Array.from({ length: 10 }, (_, i) => <VyralSkeleton key={i} className="w-8 h-8 rounded-full" />)}</div>
+    </div>
   </div>;
 }
 
