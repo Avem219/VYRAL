@@ -1,0 +1,97 @@
+name: Complete VYRAL visual implementation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: vyral-visual-implementation-main
+  cancel-in-progress: false
+
+jobs:
+  implement-verify-commit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: vyral
+          POSTGRES_PASSWORD: vyral_ci_password
+          POSTGRES_DB: vyral_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U vyral -d vyral_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NODE_ENV: production
+      DATABASE_URL: postgres://vyral:vyral_ci_password@127.0.0.1:5432/vyral_ci
+      TEST_DATABASE_ADMIN_URL: postgres://vyral:vyral_ci_password@127.0.0.1:5432/postgres
+      NEXT_PUBLIC_APP_URL: https://vyral-api-production.up.railway.app
+      NEXT_TELEMETRY_DISABLED: "1"
+      NODE_OPTIONS: --max-old-space-size=4096
+      NPM_CONFIG_INCLUDE: dev
+
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Apply supplied visual source package
+        run: python3 .github/scripts/apply-vyral-visual.py
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript verification
+        run: npm run typecheck
+
+      - name: ESLint verification
+        run: npm run lint
+
+      - name: Test suite
+        run: npm test
+
+      - name: Production build
+        run: npm run build
+
+      - name: Check patch quality
+        run: |
+          set -euo pipefail
+          git diff --check
+          git status --short
+
+      - name: Commit verified implementation
+        if: success()
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/app/layout.tsx src/app/login/page.tsx src/app/login/login.module.css src/app/vyral-splash.css src/app/explore/page.tsx src/components/vyral-mark.tsx src/components/vyral-splash.tsx src/components/vyral-skeleton.tsx src/components/universe-scene.tsx
+          if git diff --cached --quiet; then
+            echo "No source changes to commit."
+            exit 0
+          fi
+          git commit -m "Implement VYRAL angular identity, splash and adaptive Universe"
+          git push origin HEAD:main
+
+      - name: Deployment handoff
+        if: success()
+        run: |
+          echo "Verified source changes were pushed to main."
+          echo "Railway should deploy automatically if its service is configured to deploy from main."
+          echo "No external credentials or integration settings were changed."
