@@ -1,0 +1,105 @@
+
+name: Apply VYRAL GPS Universe Upgrade
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  upgrade:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Verify uploaded ZIP
+        run: |
+          if [ ! -f "VYRAL-GPS-Upgrade-Package.zip" ]; then
+            echo "ERROR: VYRAL-GPS-Upgrade-Package.zip was not found in the repository root."
+            exit 1
+          fi
+
+      - name: Extract upgrade package
+        run: |
+          mkdir -p /tmp/vyral-upgrade
+          unzip -q VYRAL-GPS-Upgrade-Package.zip -d /tmp/vyral-upgrade
+
+      - name: Apply upgrade files
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import shutil
+
+          root = Path("/tmp/vyral-upgrade")
+          payload = root / ".github/scripts/vyral-gps-payload"
+
+          files = [
+              "src/components/universe-scene.tsx",
+              "src/components/vyral-splash.tsx",
+              "src/app/vyral-splash.css",
+              "src/app/explore/page.tsx",
+          ]
+
+          for name in files:
+              source = payload / name
+              target = Path(name)
+
+              if not source.is_file():
+                  raise SystemExit(f"Missing upgrade file: {source}")
+              if not target.is_file():
+                  raise SystemExit(f"Existing project file missing: {target}")
+
+          for name in files:
+              shutil.copy2(payload / name, Path(name))
+              print(f"Updated: {name}")
+
+          print("VYRAL upgrade files applied.")
+          PY
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Run tests
+        run: npm test
+
+      - name: Production build
+        run: npm run build
+
+      - name: Check whitespace
+        run: git diff --check
+
+      - name: Commit and push upgrade
+        run: |
+          if git diff --quiet; then
+            echo "No source changes detected."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add \
+            src/components/universe-scene.tsx \
+            src/components/vyral-splash.tsx \
+            src/app/vyral-splash.css \
+            src/app/explore/page.tsx
+
+          git commit -m "Upgrade VYRAL GPS Universe and cinematic splash"
+          git push origin HEAD:main
