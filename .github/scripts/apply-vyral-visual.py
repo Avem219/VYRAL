@@ -221,5 +221,11 @@ function readUniversePalette(): UniversePalette {
     scene = scene.replace('className="px-2 py-1 bg-black/70 border border-white/10 text-[10px] text-white whitespace-nowrap"', 'className="px-2 py-1 border text-[10px] whitespace-nowrap" style={{ background: palette.light ? "rgba(255,255,255,.94)" : "rgba(0,0,0,.78)", borderColor: palette.muted, color: palette.foreground }}')
     scene_path.write_text(scene)
 
+# Drei's Stars component does not expose a `color` prop in the installed version.
+# Keep its supported controls; theme colours are applied to the scene lighting and geometry.
+scene = scene_path.read_text()
+scene = scene.replace(' color={palette.star}', '')
+scene_path.write_text(scene)
+
 # Preserve the existing dark/light preference but remove the previous loading text style from auth fallback.
 print("Applied VYRAL mark, independent-facet splash, skeleton components, login transition, and theme-aware Universe scene.")
