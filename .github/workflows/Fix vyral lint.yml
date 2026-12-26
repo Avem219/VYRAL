@@ -1,0 +1,171 @@
+
+name: Fix VYRAL Universe Lint Errors
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fix-and-verify:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Apply shader material fix
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          path = Path("src/components/universe-scene.tsx")
+          source = path.read_text()
+
+          if "const materialRef = useRef<THREE.ShaderMaterial>(null!);" in source:
+              print("Material ref already exists; checking implementation.")
+          else:
+              pattern = r'const\s+material\s*=\s*useMemo\(\(\)\s*=>\s*new\s+THREE\.ShaderMaterial\(\{'
+              match = re.search(pattern, source)
+              if not match:
+                  raise SystemExit("Could not locate the shader material declaration.")
+
+              # Preserve the existing shader material configuration.
+              start = match.start()
+              open_brace = source.find("{", match.start())
+              depth = 0
+              end = None
+              for i in range(open_brace, len(source)):
+                  if source[i] == "{":
+                      depth += 1
+                  elif source[i] == "}":
+                      depth -= 1
+                      if depth == 0:
+                          end = i + 1
+                          break
+
+              if end is None:
+                  raise SystemExit("Could not locate the end of shader material declaration.")
+
+              declaration = source[start:end]
+              declaration = re.sub(
+                  r'^const\s+material\s*=\s*useMemo\(\(\)\s*=>\s*new\s+THREE\.ShaderMaterial',
+                  'const material = useMemo(() => new THREE.ShaderMaterial',
+                  declaration
+              )
+
+              source = source[:start] + source[end:]
+              insertion = (
+                  "const materialRef = useRef<THREE.ShaderMaterial>(null!);\n"
+                  + declaration.replace(
+                      "new THREE.ShaderMaterial({",
+                      "new THREE.ShaderMaterial({",
+                      1
+                  ).replace(
+                      "}), []);",
+                      "}), []);\n"
+                      "useEffect(() => {\n"
+                      "  if (materialRef.current) {\n"
+                      "    materialRef.current.uniforms.uLightMode.value = palette.light ? 1 : 0;\n"
+                      "  }\n"
+                      "}, [palette.light]);\n"
+                      "useFrame((state, delta) => {\n"
+                      "  if (materialRef.current) {\n"
+                      "    materialRef.current.uniforms.uTime.value = state.clock.elapsedTime;\n"
+                      "  }\n"
+                      "  if (group.current && !paused) group.current.rotation.y += delta * 0.025;\n"
+                      "});",
+                      1
+                  )
+              )
+
+              # Insert at the original material declaration position.
+              source = source[:start] + insertion + source[start:]
+
+          # Remove the old effect/frame callbacks that mutate the local material.
+          source = re.sub(
+              r'\s*useEffect\(\(\)\s*=>\s*\{\s*material\.uniforms\.uLightMode\.value\s*=\s*palette\.light\s*\?\s*1\s*:\s*0;\s*\},\s*\[material,\s*palette\.light\]\s*\);',
+              '',
+              source
+          )
+          source = re.sub(
+              r'\s*useFrame\(\(state,\s*delta\)\s*=>\s*\{\s*material\.uniforms\.uTime\.value\s*=\s*state\.clock\.elapsedTime;\s*if\s*\(group\.current\s*&&\s*!paused\)\s*group\.current\.rotation\.y\s*\+=\s*delta\s*\*\s*\.025;\s*\}\);',
+              '',
+              source
+          )
+
+          if "useRef<THREE.ShaderMaterial>" not in source:
+              raise SystemExit("Material ref insertion failed.")
+
+          if "materialRef.current.uniforms.uTime.value" not in source:
+              raise SystemExit("Animation update insertion failed.")
+
+          # Attach the ref to the shader material JSX.
+          shader = source.find("<shaderMaterial")
+          if shader == -1:
+              raise SystemExit("Could not find shaderMaterial JSX.")
+
+          close = source.find(">", shader)
+          if close == -1:
+              raise SystemExit("Could not find shaderMaterial opening tag end.")
+
+          opening = source[shader:close]
+          if "materialRef" not in opening:
+              source = source[:shader] + source[shader:close] + "\n        ref={materialRef}" + source[close:]
+
+          if "import * as THREE from 'three'" not in source and 'import * as THREE from "three"' not in source:
+              source = 'import * as THREE from "three";\n' + source
+
+          if not re.search(r'\buseRef\b', source[:source.find("function ") if "function " in source else len(source)]):
+              source = re.sub(
+                  r'import\s*\{\s*([^}]+)\s*\}\s*from\s*["\']react["\'];?',
+                  lambda m: m.group(0).replace(m.group(1), m.group(1) + ", useRef"),
+                  source,
+                  count=1
+              )
+
+          path.write_text(source)
+          print("Shader material ref fix applied.")
+          PY
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Tests
+        run: npm test
+
+      - name: Production build
+        run: npm run build
+
+      - name: Whitespace check
+        run: git diff --check
+
+      - name: Commit fix
+        run: |
+          if git diff --quiet; then
+            echo "No changes to commit."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add src/components/universe-scene.tsx
+          git commit -m "Fix VYRAL Universe shader material hooks"
+          git push origin HEAD:main
