@@ -1,0 +1,114 @@
+name: Verify and Repair VYRAL Universe Lint
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: vyral-universe-lint-main
+  cancel-in-progress: false
+
+jobs:
+  verify-and-repair:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout latest main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Verify Universe source
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("src/components/universe-scene.tsx")
+          if not path.is_file():
+              raise SystemExit("Universe component is missing.")
+
+          source = path.read_text()
+
+          required = [
+              'import { useEffect, useRef, useMemo, useState } from "react";',
+              'import { Canvas, useFrame } from "@react-three/fiber";',
+              "function CenterNode(",
+              "function OrbitRings(",
+              "function ConnectionLines(",
+              "function IdentityNode(",
+          ]
+
+          missing = [item for item in required if item not in source]
+
+          if missing:
+              raise SystemExit(
+                  "Unexpected Universe source. Refusing unsafe modification: "
+                  + ", ".join(missing)
+              )
+
+          if "ShaderMaterial" in source or "<shaderMaterial" in source:
+              raise SystemExit(
+                  "Unexpected shader implementation. Manual review required."
+              )
+
+          print("Universe source verified.")
+          PY
+
+      - name: Safely autofix Universe component
+        run: npx eslint src/components/universe-scene.tsx --fix
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Full repository lint
+        run: npm run lint
+
+      - name: Run tests
+        run: npm test
+
+      - name: Production build
+        env:
+          NODE_ENV: production
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: npm run build
+
+      - name: Check whitespace
+        run: git diff --check
+
+      - name: Commit verified correction
+        run: |
+          git add src/components/universe-scene.tsx
+
+          if git diff --cached --quiet; then
+            echo "All checks passed. No source changes needed."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git commit -m "Fix VYRAL Universe lint issues"
+          git push origin HEAD:main
+
+      - name: Verification summary
+        if: success()
+        run: |
+          echo "Universe verification passed."
+          echo "Typecheck passed."
+          echo "Lint passed."
+          echo "Tests passed."
+          echo "Production build passed."
+          echo "Whitespace check passed."
