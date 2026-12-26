@@ -1,0 +1,348 @@
+name: VYRAL GPS Privacy and Discovery
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: vyral-gps-main
+  cancel-in-progress: false
+
+jobs:
+  gps:
+    name: Implement and verify GPS consent
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: vyral
+          POSTGRES_PASSWORD: vyral_ci_password
+          POSTGRES_DB: vyral_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U vyral -d vyral_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      NODE_ENV: production
+      DATABASE_URL: postgres://vyral:vyral_ci_password@127.0.0.1:5432/vyral_ci
+      TEST_DATABASE_ADMIN_URL: postgres://vyral:vyral_ci_password@127.0.0.1:5432/postgres
+      NEXT_PUBLIC_APP_URL: https://vyral-api-production.up.railway.app
+      NEXT_TELEMETRY_DISABLED: "1"
+      NODE_OPTIONS: --max-old-space-size=4096
+      NPM_CONFIG_INCLUDE: dev
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Verify clean repository
+        run: |
+          set -euo pipefail
+          test -f package.json
+          test -f src/app/explore/page.tsx
+          test -f src/app/api/profile/route.ts
+          git status --short
+
+      - name: Install dependencies
+        run: npm ci --include=dev
+
+      - name: Add privacy-first GPS control
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p src/components
+
+          cat > src/components/universe-location-control.tsx <<'EOF'
+          "use client";
+
+          import { useState } from "react";
+          import { Crosshair, ShieldCheck, MapPin, LoaderCircle } from "lucide-react";
+
+          type Status =
+            | "off"
+            | "requesting"
+            | "enabled"
+            | "unsupported"
+            | "denied"
+            | "error";
+
+          export function UniverseLocationControl() {
+            const [status, setStatus] = useState<Status>("off");
+            const [busy, setBusy] = useState(false);
+
+            async function savePreference(enabled: boolean) {
+              const response = await fetch("/api/profile", {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                credentials: "same-origin",
+                body: JSON.stringify({
+                  proximityDiscoverable: enabled,
+                }),
+              });
+
+              if (!response.ok) {
+                throw new Error("Could not update your discovery preference.");
+              }
+            }
+
+            function enableLocation() {
+              if (!("geolocation" in navigator)) {
+                setStatus("unsupported");
+                return;
+              }
+
+              setBusy(true);
+              setStatus("requesting");
+
+              navigator.geolocation.getCurrentPosition(
+                async () => {
+                  try {
+                    // Coordinates are deliberately not read, transmitted,
+                    // logged, displayed, or stored by this application.
+                    await savePreference(true);
+                    setStatus("enabled");
+                  } catch {
+                    setStatus("error");
+                  } finally {
+                    setBusy(false);
+                  }
+                },
+                (error) => {
+                  setBusy(false);
+                  if (error.code === error.PERMISSION_DENIED) {
+                    setStatus("denied");
+                  } else {
+                    setStatus("error");
+                  }
+                },
+                {
+                  enableHighAccuracy: false,
+                  maximumAge: 300000,
+                  timeout: 15000,
+                }
+              );
+            }
+
+            async function disableLocation() {
+              setBusy(true);
+              try {
+                await savePreference(false);
+                setStatus("off");
+              } catch {
+                setStatus("error");
+              } finally {
+                setBusy(false);
+              }
+            }
+
+            return (
+              <section
+                className="absolute z-10 right-5 top-20 md:right-7 md:top-24
+                  w-[min(310px,calc(100vw-40px))]
+                  vy-panel vy-chamfer p-4"
+                aria-label="Location discovery settings"
+              >
+                <div className="flex items-center gap-2">
+                  <MapPin size={16} className="text-gold" />
+                  <h2 className="text-sm font-semibold">
+                    Nearby discovery
+                  </h2>
+                </div>
+
+                <p className="text-xs text-steel mt-2 leading-relaxed">
+                  Location access is optional. Your exact coordinates are
+                  not sent to VYRAL or stored by this control.
+                </p>
+
+                <div className="mt-3 flex items-center gap-2">
+                  {status === "enabled" ? (
+                    <ShieldCheck size={15} className="text-green-500" />
+                  ) : (
+                    <Crosshair size={15} className="text-steel" />
+                  )}
+                  <span className="text-xs" aria-live="polite">
+                    {status === "enabled" && "Location permission granted"}
+                    {status === "off" && "Location access is off"}
+                    {status === "requesting" && "Waiting for permission…"}
+                    {status === "unsupported" && "Location is unavailable"}
+                    {status === "denied" && "Permission was denied"}
+                    {status === "error" && "Could not update the setting"}
+                  </span>
+                </div>
+
+                {status === "enabled" ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={disableLocation}
+                    className="vy-btn-primary mt-3 w-full"
+                  >
+                    Turn off discovery
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={enableLocation}
+                    className="vy-btn-primary mt-3 w-full inline-flex
+                      justify-center items-center gap-2"
+                  >
+                    {busy && <LoaderCircle size={15} className="animate-spin" />}
+                    {busy ? "Checking…" : "Enable location permission"}
+                  </button>
+                )}
+
+                <p className="text-[10px] text-steel mt-3 leading-relaxed">
+                  You can also revoke browser location permission in your
+                  device settings. Turning this setting off does not
+                  automatically change browser-level permission.
+                </p>
+              </section>
+            );
+          }
+          EOF
+
+          python3 <<'PY'
+          from pathlib import Path
+
+          path = Path("src/app/explore/page.tsx")
+          source = path.read_text()
+
+          marker = 'import { VyralSkeleton } from "@/components/vyral-skeleton";'
+          addition = marker + '\nimport { UniverseLocationControl } from "@/components/universe-location-control";'
+
+          if "UniverseLocationControl" not in source:
+              if marker not in source:
+                  raise SystemExit("Explore page import anchor not found.")
+              source = source.replace(marker, addition, 1)
+
+          render_marker = '    {selected && <IdentityPreview node={selected} onClose={() => setSelected(null)} />}'
+          render_addition = '    <UniverseLocationControl />\n\n' + render_marker
+
+          if "<UniverseLocationControl />" not in source:
+              if render_marker not in source:
+                  raise SystemExit("Explore page render anchor not found.")
+              source = source.replace(render_marker, render_addition, 1)
+
+          path.write_text(source)
+          print("GPS consent control integrated into Universe.")
+          PY
+
+      - name: Verify GPS privacy invariants
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          python3 <<'PY'
+          from pathlib import Path
+
+          component = Path(
+              "src/components/universe-location-control.tsx"
+          ).read_text()
+
+          page = Path("src/app/explore/page.tsx").read_text()
+          api = Path("src/app/api/profile/route.ts").read_text()
+
+          required = [
+              "navigator.geolocation.getCurrentPosition",
+              "proximityDiscoverable: enabled",
+              "PERMISSION_DENIED",
+              "Turn off discovery",
+              "credentials: \"same-origin\"",
+          ]
+
+          for item in required:
+              if item not in component:
+                  raise SystemExit(f"Missing GPS requirement: {item}")
+
+          if "UniverseLocationControl" not in page:
+              raise SystemExit("GPS control is not mounted in Universe.")
+
+          if "proximityDiscoverable: z.boolean().optional()" not in api:
+              raise SystemExit("Profile API does not support proximity preference.")
+
+          forbidden = [
+              "navigator.geolocation.watchPosition",
+              "localStorage.setItem",
+              "sessionStorage.setItem",
+          ]
+
+          for item in forbidden:
+              if item in component:
+                  raise SystemExit(
+                      f"Unexpected persistent or continuous tracking: {item}"
+                  )
+
+          print("GPS privacy invariants passed.")
+          PY
+
+      - name: Apply database migrations
+        run: npm exec -- drizzle-kit migrate
+
+      - name: TypeScript verification
+        run: npm run typecheck
+
+      - name: ESLint verification
+        run: npm run lint
+
+      - name: Run automated tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -d '' files < <(
+            find src -type f \
+              \( -name '*.test.ts' -o -name '*.spec.ts' \) \
+              -print0 | sort -z
+          )
+          if (( ${#files[@]} == 0 )); then
+            echo "No source tests found."
+            exit 1
+          fi
+          node --import tsx --test "${files[@]}"
+
+      - name: Production build
+        run: npm run build
+
+      - name: Check patch
+        run: git diff --check
+
+      - name: Commit verified GPS update
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          git config user.name "github-actions[bot]"
+          git config user.email \
+            "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add src/app/explore/page.tsx \
+            src/components/universe-location-control.tsx
+
+          git diff --cached --check
+
+          if git diff --cached --quiet; then
+            echo "No GPS changes to commit."
+            exit 0
+          fi
+
+          git commit -m "Add privacy-first GPS consent to VYRAL Universe"
+          git push origin HEAD:main
