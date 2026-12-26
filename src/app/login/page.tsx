@@ -1,13 +1,10 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "@/components/auth-context";
 import { Field } from "@/components/ui";
-import { VyralMark } from "@/components/vyral-mark";
-import { VyralSplash } from "@/components/vyral-splash";
-import { VyralFeedSkeleton } from "@/components/vyral-skeleton";
 import styles from "./login.module.css";
 
 const OAUTH_ERROR_MESSAGES: Record<string, string> = {
@@ -21,7 +18,7 @@ const OAUTH_ERROR_MESSAGES: Record<string, string> = {
 };
 
 export default function LoginPage() {
-  return <Suspense fallback={<VyralFeedSkeleton />}><LoginPageInner /></Suspense>;
+  return <Suspense fallback={<div className={styles.loading}>VYRAL</div>}><LoginPageInner /></Suspense>;
 }
 
 function LoginPageInner() {
@@ -35,12 +32,13 @@ function LoginPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { refresh } = useAuth();
-  const completeSplash = useCallback(() => setShowIntro(false), []);
 
   useEffect(() => {
+    const timer = window.setTimeout(() => setShowIntro(false), 1900);
     fetch("/api/auth/oauth/config").then((r) => r.json()).then((d) => setGoogleAvailable(!!d.google)).catch(() => {});
     const oauthError = searchParams.get("error");
     if (oauthError) setError(OAUTH_ERROR_MESSAGES[oauthError] ?? "Something went wrong signing in.");
+    return () => window.clearTimeout(timer);
   }, [searchParams]);
 
   async function onSubmit(e: React.FormEvent) {
@@ -68,37 +66,44 @@ function LoginPageInner() {
   }
 
   return (
-    <main className={`${styles.page} vyral-auth-page`}>
-      {showIntro && <VyralSplash onComplete={completeSplash} />}
+    <main className={styles.page}>
+      {showIntro && (
+        <div className={styles.intro} aria-label="VYRAL">
+          <div className={styles.introMark}>V</div>
+          <div className={styles.introWord}>VYRAL</div>
+          <div className={styles.introLine} />
+          <button className={styles.skipIntro} onClick={() => setShowIntro(false)}>Skip intro</button>
+        </div>
+      )}
       <div className={styles.ambient} />
       <section className={styles.layout}>
         <div className={styles.brandSide}>
           <div className={styles.brandTop}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <VyralMark size={28} />
+            <img src="/brand/favicon-32.png" alt="" />
             <span>VYRAL</span>
           </div>
           <div className={styles.brandCopy}>
-            <p className={styles.eyebrow}>DISCOVER. EXPRESS. CONNECT.</p>
+            <p className={styles.eyebrow}>YOUR WORLD. CONNECTED.</p>
             <h1>Find your place<br />in the signal.</h1>
             <p>Discover people, ideas and communities that move with you.</p>
           </div>
           <div className={styles.signalGraphic} aria-hidden="true">
             <span className={styles.signalRing} />
             <span className={styles.signalRing2} />
-            <span className={styles.signalCore}><VyralMark size={56} /></span>
+            <span className={styles.signalCore}>V</span>
             <i className={styles.signalNodeOne} />
             <i className={styles.signalNodeTwo} />
             <i className={styles.signalNodeThree} />
           </div>
-          <span className={styles.brandFoot}>DISCOVER · EXPRESS · CONNECT</span>
+          <span className={styles.brandFoot}>A DIFFERENT WAY TO CONNECT</span>
         </div>
 
         <div className={styles.formSide}>
           <div className={styles.formCard}>
             <div className={styles.mobileBrand}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <VyralMark size={28} /><span>VYRAL</span>
+              <img src="/brand/favicon-32.png" alt="" /><span>VYRAL</span>
             </div>
             <p className={styles.formEyebrow}>WELCOME BACK</p>
             <h2>Good to have you here.</h2>
