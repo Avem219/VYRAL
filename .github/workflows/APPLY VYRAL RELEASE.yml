@@ -1,0 +1,155 @@
+name: Apply VYRAL complete release
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type APPLY to install the packaged VYRAL release
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: vyral-complete-release-main
+  cancel-in-progress: false
+
+jobs:
+  apply-verify-commit:
+    if: ${{ github.ref == 'refs/heads/main' && inputs.confirm == 'APPLY' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: vyral
+          POSTGRES_PASSWORD: vyral_dev_password
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U vyral -d postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgres://vyral:vyral_dev_password@127.0.0.1:5432/postgres
+      TEST_DATABASE_ADMIN_URL: postgres://vyral:vyral_dev_password@127.0.0.1:5432/postgres
+      NEXT_TELEMETRY_DISABLED: '1'
+      NODE_OPTIONS: --max-old-space-size=4096
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Verify release archive exists
+        run: test -f VYRAL-COMPLETE-RELEASE.zip
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Validate and apply release payload
+        shell: bash
+        run: |
+          python - <<'PY'
+          import hashlib, json, pathlib, zipfile
+
+          archive = pathlib.Path('VYRAL-COMPLETE-RELEASE.zip')
+
+          with zipfile.ZipFile(archive) as z:
+              names = z.namelist()
+
+              if len(names) != len(set(names)):
+                  raise SystemExit('Duplicate ZIP paths are not allowed')
+
+              if 'manifest.json' not in names:
+                  raise SystemExit('manifest.json is missing')
+
+              manifest = json.loads(z.read('manifest.json'))
+              files = manifest.get('files')
+
+              if not isinstance(files, dict) or not files:
+                  raise SystemExit('Release manifest is empty or invalid')
+
+              allowed = set(files)
+              actual = {
+                  n[len('payload/'):]
+                  for n in names
+                  if n.startswith('payload/') and not n.endswith('/')
+              }
+
+              if actual != allowed:
+                  raise SystemExit(
+                      f'Payload mismatch. Expected {sorted(allowed)}, got {sorted(actual)}'
+                  )
+
+              for name, expected in files.items():
+                  p = pathlib.PurePosixPath(name)
+
+                  if p.is_absolute() or '..' in p.parts or name.startswith('.'):
+                      raise SystemExit(f'Unsafe payload path: {name}')
+
+                  data = z.read('payload/' + name)
+
+                  if hashlib.sha256(data).hexdigest() != expected:
+                      raise SystemExit(f'Checksum mismatch: {name}')
+
+                  target = pathlib.Path(name)
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  target.write_bytes(data)
+
+          print(f'Applied {len(files)} validated files.')
+          PY
+
+      - name: Install dependencies
+        run: npm ci --include=dev --no-audit --no-fund
+
+      - name: TypeScript verification
+        run: npm run typecheck
+
+      - name: ESLint verification
+        run: npm run lint
+
+      - name: Run every TypeScript test file
+        shell: bash
+        run: |
+          mapfile -d '' tests < <(find src -type f -name '*.test.ts' -print0 | sort -z)
+
+          if [ ${#tests[@]} -eq 0 ]; then
+            echo 'No test files found'
+            exit 1
+          fi
+
+          node --import tsx --test "${tests[@]}"
+
+      - name: Production build
+        env:
+          NODE_ENV: production
+        run: npm run build
+
+      - name: Check patch whitespace
+        run: git diff --check
+
+      - name: Commit and push after successful verification
+        run: |
+          if git diff --quiet; then
+            echo 'No changes to commit.'
+            exit 0
+          fi
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+          git add -A
+          git commit -m 'Apply complete VYRAL reference redesign release'
+          git push origin HEAD:main
