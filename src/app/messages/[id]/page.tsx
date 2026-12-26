@@ -31,12 +31,15 @@ export default function ConversationPage() {
   const chunksRef = useRef<Blob[]>([]);
   const typingTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const currentUserId = user?.id;
+
   useEffect(() => {
-    if (!user) return;
+    if (!currentUserId) return;
+    const authenticatedUserId = currentUserId;
     let cancelled = false;
     fetch(`/api/conversations/${id}/messages`).then((r) => r.json()).then((d) => { if (!cancelled) setMessages(d.items ?? []); }).catch(() => { if (!cancelled) setMessages([]); });
     fetch("/api/conversations").then((r) => r.json()).then((d) => {
-      const c = (d.items ?? []).find((item: any) => item.id === id);
+      const c = (d.items ?? []).find((item: { id: string }) => item.id === id);
       if (!cancelled && c?.otherUser) setPeer(c.otherUser);
     }).catch(() => {});
     const socket = getSocket();
@@ -45,15 +48,15 @@ export default function ConversationPage() {
     function onMessage(msg: Message) {
       if (msg.conversationId !== id) return;
       setMessages((prev) => prev?.some((m) => m.id === msg.id) ? prev : [...(prev ?? []), msg]);
-      if (msg.senderId !== user.id) fetch(`/api/conversations/${id}/read`, { method: "POST" });
+      if (msg.senderId !== authenticatedUserId) fetch(`/api/conversations/${id}/read`, { method: "POST" });
     }
     function onTyping(t: { conversationId: string; userId: string; typing: boolean }) {
-      if (t.conversationId === id && t.userId !== user.id) setPeerTyping(t.typing);
+      if (t.conversationId === id && t.userId !== authenticatedUserId) setPeerTyping(t.typing);
     }
     socket.on("message:new", onMessage);
     socket.on("typing:update", onTyping);
     return () => { cancelled = true; socket.emit("conversation:leave", id); socket.off("message:new", onMessage); socket.off("typing:update", onTyping); };
-  }, [id, user]);
+  }, [id, currentUserId]);
 
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [messages, peerTyping]);
 
