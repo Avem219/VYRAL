@@ -52,7 +52,12 @@ jobs:
           node-version: "22"
           cache: npm
 
-      - name: Automatically repair nullable user references
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y postgresql-client
+
+      - name: Automatically repair conversation page
         shell: bash
         run: |
           python3 <<'PY'
@@ -63,6 +68,7 @@ jobs:
               raise SystemExit(f"Missing file: {path}")
 
           source = path.read_text()
+          original = source
 
           old = """  useEffect(() => {
               if (!user) return;
@@ -75,24 +81,30 @@ jobs:
               const authenticatedUserId = currentUserId;
               let cancelled = false;"""
 
-          if old in source:
+          if "const currentUserId = user?.id;" not in source:
+              if old not in source:
+                  raise SystemExit(
+                      "Could not safely locate the authentication effect."
+                  )
               source = source.replace(old, new, 1)
-          elif "const currentUserId = user?.id;" not in source:
-              raise SystemExit("Could not safely locate the authentication effect.")
 
           source = source.replace(
               "msg.senderId !== user.id",
               "msg.senderId !== authenticatedUserId"
           )
-
           source = source.replace(
               "t.userId !== user.id",
               "t.userId !== authenticatedUserId"
           )
-
           source = source.replace(
               "}, [id, user]);",
               "}, [id, currentUserId]);"
+          )
+
+          # Fix the ESLint explicit-any error.
+          source = source.replace(
+              "(item: any) => item.id === id",
+              "(item: { id: string }) => item.id === id"
           )
 
           required = [
@@ -101,18 +113,24 @@ jobs:
               "msg.senderId !== authenticatedUserId",
               "t.userId !== authenticatedUserId",
               "}, [id, currentUserId]);",
-              "if (!user) return null;"
+              "if (!user) return null;",
+              "(item: { id: string }) => item.id === id"
           ]
 
           missing = [item for item in required if item not in source]
           if missing:
               raise SystemExit(
-                  "Repair validation failed. Missing expected code: "
-                  + repr(missing)
+                  "Repair validation failed: " + repr(missing)
               )
 
-          path.write_text(source)
-          print("Nullable authentication references repaired and verified.")
+          if "(item: any) => item.id === id" in source:
+              raise SystemExit("The explicit-any lint issue remains.")
+
+          if source != original:
+              path.write_text(source)
+              print("Conversation page repaired.")
+          else:
+              print("All requested repairs were already present.")
           PY
 
       - name: Wait for PostgreSQL
@@ -158,15 +176,16 @@ jobs:
             exit 0
           fi
 
-          git commit -m "Fix nullable user references in conversation page"
+          git commit -m "Fix conversation page lint and authentication typing"
           git push origin HEAD:main
 
       - name: Verification summary
         if: success()
         run: |
-          echo "Automatic repair: PASSED"
+          echo "Conversation repair: PASSED"
           echo "TypeScript: PASSED"
           echo "ESLint: PASSED"
           echo "Automated tests: PASSED"
+          echo "Whitespace check: PASSED"
           echo "Production build: PASSED"
-          echo "Verified source changes pushed to main."
+          echo "Verified repair pushed to main."
