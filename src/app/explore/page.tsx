@@ -6,6 +6,7 @@ import Link from "next/link";
 import { Compass, Crosshair, Search, Users, X } from "lucide-react";
 import { useAuth } from "@/components/auth-context";
 import { VyralSkeleton } from "@/components/vyral-skeleton";
+import { UniverseLocationControl } from "@/components/universe-location-control";
 
 export type ExploreNode = {
   id: string;
@@ -56,6 +57,8 @@ export default function ExplorePage() {
       <div className="flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-crimson shadow-[0_0_12px_var(--vy-crimson)]"/><span className="text-xs font-medium">{nodes?.length ?? 0} discoverable identities</span></div>
       <p className="text-[11px] text-steel mt-1">Your center is private. Exact location is never exposed.</p>
     </div>
+
+    <UniverseLocationControl />
 
     {selected && <IdentityPreview node={selected} onClose={() => setSelected(null)} />}
   </div>;
