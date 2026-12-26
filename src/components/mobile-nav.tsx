@@ -12,24 +12,19 @@ import { useAuth } from "./auth-context";
 import { VyralMark as BrandMark } from "./vyral-mark";
 
 const groups = [
-  { title: "DISCOVER", items: [
-    { href: "/", label: "Home feed", icon: Home },
-    { href: "/explore", label: "Universe", icon: Compass },
-    { href: "/search", label: "Search people & ideas", icon: Search },
-  ]},
-  { title: "CREATE & WATCH", items: [
-    { href: "/create", label: "Create", icon: PlusSquare },
-    { href: "/moments", label: "Moments", icon: Camera },
-      { href: "/reels", label: "Reels", icon: Clapperboard },
-  ]},
-  { title: "YOUR CONNECTIONS", items: [
+  { title: "VYRAL", items: [
+    { href: "/", label: "Home", icon: Home },
+    { href: "/explore", label: "Explore", icon: Compass },
+    { href: "/reels", label: "Reels", icon: Clapperboard },
+    { href: "/stories", label: "Stories", icon: Camera },
     { href: "/messages", label: "Messages", icon: MessageCircle },
-    { href: "/express", label: "Express", icon: Activity },
     { href: "/notifications", label: "Notifications", icon: Bell },
+    { href: "/create", label: "Create", icon: PlusSquare },
+  ]},
+  { title: "YOUR SPACE", items: [
+    { href: "/express", label: "Express", icon: Activity },
     { href: "/circles", label: "Close Circles", icon: Users },
     { href: "/saved", label: "Saved", icon: Bookmark },
-  ]},
-  { title: "YOUR ACCOUNT", items: [
     { href: "/analytics", label: "Analytics", icon: ChartNoAxesColumn },
     { href: "/settings", label: "Settings", icon: Settings },
   ]},

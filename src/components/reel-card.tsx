@@ -31,6 +31,7 @@ export function ReelCard({ reel, muted, onToggleMute }: { reel: ReelItem; muted:
   const [commentCount, setCommentCount] = useState(reel.commentCount);
   const [hasError, setHasError] = useState(false);
   const [hasViewed, setHasViewed] = useState(false);
+  const [heartBurst, setHeartBurst] = useState(false);
 
   // Only the reel actually scrolled into view plays — every other video in
   // the list stays paused, so we're never decoding/streaming more than one
@@ -60,6 +61,12 @@ export function ReelCard({ reel, muted, onToggleMute }: { reel: ReelItem; muted:
     observer.observe(el);
     return () => observer.disconnect();
   }, [reel.id, hasViewed]);
+
+  function handleDoubleTap() {
+    if (!liked) void toggleLike();
+    setHeartBurst(true);
+    window.setTimeout(() => setHeartBurst(false), 650);
+  }
 
   function togglePlay() {
     if (!videoRef.current) return;
@@ -102,7 +109,7 @@ export function ReelCard({ reel, muted, onToggleMute }: { reel: ReelItem; muted:
   }
 
   return (
-    <div ref={containerRef} className="relative h-[100dvh] md:h-[calc(100dvh-1.5rem)] w-full snap-start bg-black flex items-center justify-center">
+    <div ref={containerRef} onDoubleClick={handleDoubleTap} className="relative h-[100dvh] md:h-[calc(100dvh-1.5rem)] w-full snap-start bg-black flex items-center justify-center">
       {reel.videoUrl && !hasError ? (
         <video
           ref={videoRef}
@@ -130,6 +137,8 @@ export function ReelCard({ reel, muted, onToggleMute }: { reel: ReelItem; muted:
           <Play size={48} className="text-white/90" fill="white" />
         </button>
       )}
+
+      {heartBurst && <div className="vyral-reel-heart" aria-hidden="true"><Heart size={92} fill="currentColor"/></div>}
 
       <div className="absolute bottom-0 left-0 right-16 p-4 bg-gradient-to-t from-black/70 to-transparent">
         <Link href={`/profile/${reel.author?.username}`} className="flex items-center gap-2 mb-2">

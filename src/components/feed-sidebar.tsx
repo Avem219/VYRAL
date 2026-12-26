@@ -5,6 +5,7 @@ import Link from "next/link";
 
 type Suggestion = { id: string; username: string; displayName: string; accentColor: string; followerCount: number };
 type TrendingPost = { id: string; body: string | null; reactionCount: number; commentCount: number; author: { username: string } | null };
+type ConversationPreview = { id: string; isGroup: boolean; unread: boolean; lastMessage: { body: string | null; createdAt: string; kind?: string } | null; otherUser: { username: string; displayName?: string } | null };
 type AnalyticsSummary = {
   profileViews: { total: number };
   followers: { total: number };
@@ -16,6 +17,7 @@ export function FeedSidebar() {
   const [trending, setTrending] = useState<TrendingPost[] | null>(null);
   const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
   const [followingIds, setFollowingIds] = useState<Set<string>>(new Set());
+  const [conversations, setConversations] = useState<ConversationPreview[] | null>(null);
 
   useEffect(() => {
     fetch("/api/social/suggestions")
@@ -27,6 +29,10 @@ export function FeedSidebar() {
     fetch("/api/analytics")
       .then((r) => r.json())
       .then(setAnalytics);
+    fetch("/api/conversations")
+      .then((r) => r.json())
+      .then((d) => setConversations(d.items ?? []))
+      .catch(() => setConversations([]));
   }, []);
 
   async function follow(userId: string) {
@@ -47,6 +53,11 @@ export function FeedSidebar() {
 
   return (
     <aside className="hidden lg:flex w-72 shrink-0 flex-col gap-4 py-8 pr-4">
+      <div className="vy-panel vy-chamfer p-4">
+        <div className="flex items-center justify-between mb-3"><h2 className="text-xs uppercase tracking-wide text-steel">Messages</h2><Link href="/messages" className="text-xs text-crimson hover:underline">See all</Link></div>
+        {conversations === null ? <p className="text-xs text-steel">Loading…</p> : conversations.length === 0 ? <p className="text-xs text-steel">No conversations yet.</p> : <ul className="space-y-3">{conversations.slice(0,6).map((c) => { const name = c.otherUser?.displayName ?? c.otherUser?.username ?? "Group conversation"; return <li key={c.id}><Link href={`/messages/${c.id}`} className="flex items-center gap-2.5 min-w-0"><span className="w-9 h-9 shrink-0 rounded-full bg-graphite border border-charcoal grid place-items-center text-xs font-bold">{name.slice(0,1).toUpperCase()}</span><span className="min-w-0 flex-1"><span className="block text-xs font-semibold truncate">{name}{c.isGroup ? " · Group" : ""}</span><span className="block text-[10px] text-steel truncate">{c.lastMessage?.body ?? (c.lastMessage?.kind ? `Sent ${c.lastMessage.kind}` : "Start a conversation")}</span></span>{c.unread && <i className="w-2 h-2 rounded-full bg-crimson"/>}</Link></li>; })}</ul>}
+      </div>
+
       <div className="vy-panel vy-chamfer p-4">
         <div className="flex items-center justify-between mb-3">
           <h2 className="text-xs uppercase tracking-wide text-steel">Suggested for you</h2>

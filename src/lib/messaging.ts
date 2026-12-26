@@ -108,7 +108,7 @@ async function isMuted(mutedBy: string, mutedUser: string) {
 export async function sendMessage(params: {
   conversationId: string;
   senderId: string;
-  kind: "text" | "image" | "video" | "audio" | "shared_post" | "shared_reel" | "shared_profile";
+  kind: "text" | "image" | "video" | "audio" | "file" | "shared_post" | "shared_reel" | "shared_profile";
   body?: string;
   mediaId?: string;
   sharedTargetType?: string;

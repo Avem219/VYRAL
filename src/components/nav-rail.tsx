@@ -12,20 +12,19 @@ import { VyralMark as BrandMark } from "./vyral-mark";
 
 const primaryNav = [
   { href: "/", label: "Home", icon: Home },
-  { href: "/explore", label: "Explore Universe", icon: Compass },
+  { href: "/explore", label: "Explore", icon: Compass },
   { href: "/reels", label: "Reels", icon: Clapperboard },
-  { href: "/moments", label: "Moments", icon: Camera },
-  { href: "/create", label: "Create", icon: PlusSquare },
+  { href: "/stories", label: "Stories", icon: Camera },
   { href: "/messages", label: "Messages", icon: MessageCircle },
-  { href: "/express", label: "Express", icon: Activity },
+  { href: "/notifications", label: "Notifications", icon: Bell },
+  { href: "/create", label: "Create", icon: PlusSquare },
+  { href: "/circles", label: "Close Circles", icon: Users },
+  { href: "/settings", label: "Settings", icon: Settings },
 ];
 const secondaryNav = [
   { href: "/search", label: "Search", icon: Search },
-  { href: "/notifications", label: "Notifications", icon: Bell },
   { href: "/saved", label: "Saved", icon: Bookmark },
-  { href: "/circles", label: "Close Circles", icon: Users },
   { href: "/analytics", label: "Analytics", icon: ChartNoAxesColumn },
-  { href: "/settings", label: "Settings", icon: Settings },
 ];
 
 export function NavRail() {
@@ -40,6 +39,7 @@ export function NavRail() {
     <div className="flex-1 overflow-y-auto py-5 px-2 xl:px-3">
       <div className="hidden xl:block px-3 pb-2 text-[9px] font-extrabold tracking-[.2em] text-gold">DISCOVER & CREATE</div>
       <ul className="space-y-1">{primaryNav.map(item=><NavItem key={item.href} {...item} active={isActive(item.href)}/>)}</ul>
+      {user && <ul className="mt-1"><NavItem href={`/profile/${user.username}`} label="Profile" icon={UserRound} active={isActive(`/profile/${user.username}`)}/></ul>}
       <div className="my-5 h-px bg-charcoal"/><div className="hidden xl:block px-3 pb-2 text-[9px] font-extrabold tracking-[.2em] text-gold">YOUR VYRAL</div>
       <ul className="space-y-1">{secondaryNav.map(item=><NavItem key={item.href} {...item} active={isActive(item.href)}/>)}</ul>
       {user&&(user.role==="admin"||user.role==="moderator")&&<ul className="mt-1"><NavItem href="/admin" label="Moderation" icon={ShieldCheck} active={isActive("/admin")}/></ul>}

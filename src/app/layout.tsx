@@ -4,6 +4,7 @@ import "./vyral-release.css";
 import "./vyral-splash.css";
 import { NavRail } from "@/components/nav-rail";
 import { MobileNav } from "@/components/mobile-nav";
+import { GlobalTopbar } from "@/components/global-topbar";
 import { AuthProvider } from "@/components/auth-context";
 import { ColorModeScript } from "@/components/color-mode-script";
 
@@ -30,7 +31,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <AuthProvider>
           <div className="flex min-h-screen">
             <NavRail />
-            <main id="main-content" className="app-main flex-1 min-w-0">{children}</main>
+            <main id="main-content" className="app-main flex-1 min-w-0"><GlobalTopbar />{children}</main>
           </div>
           <MobileNav />
         </AuthProvider>

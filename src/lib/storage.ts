@@ -317,10 +317,11 @@ export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
 export function kindForMime(
   mime: string
-): "image" | "video" | "audio" | null {
+): "image" | "video" | "audio" | "file" | null {
   if (mime.startsWith("image/")) return "image";
   if (mime.startsWith("video/")) return "video";
   if (mime.startsWith("audio/")) return "audio";
+  if (mime === "application/pdf") return "file";
 
   return null;
 }
@@ -366,6 +367,8 @@ export function sniffMime(
     sig.toString("ascii", 0, 4) === "RIFF" &&
     sig.toString("ascii", 8, 12) === "WAVE";
 
+  const isPdf = sig.toString("ascii", 0, 5) === "%PDF-";
+
   const isOgg = sig.toString("ascii", 0, 4) === "OggS";
 
   let detected: string | null = null;
@@ -379,6 +382,7 @@ export function sniffMime(
   else if (isMp3) detected = "audio/mpeg";
   else if (isWav) detected = "audio/wav";
   else if (isOgg) detected = "audio/ogg";
+  else if (isPdf) detected = "application/pdf";
 
   if (!detected) return null;
 

@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { db, schema } from "@/db";
 import { and, eq, inArray, notInArray, or, sql } from "drizzle-orm";
 import { requireUser } from "@/lib/require-auth";
@@ -6,7 +6,8 @@ import { rankFeed, type FeedCandidate } from "@/lib/feed-ranking";
 import { getMediaUrl } from "@/lib/storage";
 import { getMutedIds } from "@/lib/mutes";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const feedMode = req.nextUrl.searchParams.get("mode") === "following" ? "following" : "for-you";
   const { user, res } = await requireUser();
   if (!user) return res;
 
@@ -39,7 +40,8 @@ export async function GET() {
     connectionRows.map((c) => (c.requesterId === user.id ? c.addresseeId : c.requesterId))
   );
 
-  const visibleAuthorIds = new Set<string>([user.id, ...followingIds, ...connectedIds]);
+  const visibleAuthorIds = new Set<string>(feedMode === "following" ? [...followingIds] : [user.id, ...followingIds, ...connectedIds]);
+  if (visibleAuthorIds.size === 0) return NextResponse.json({ items: [] });
 
   const posts = excludedAuthorIds.size
     ? await db

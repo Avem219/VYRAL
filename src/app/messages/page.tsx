@@ -19,6 +19,7 @@ export default function MessagesPage() {
   const { user, loading } = useAuth();
   const [items, setItems] = useState<ConversationItem[] | null>(null);
   const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<"all" | "unread" | "groups">("all");
 
   useEffect(() => {
     if (!user) return;
@@ -38,8 +39,10 @@ export default function MessagesPage() {
 
   const filtered = useMemo(() => (items ?? []).filter((c) => {
     const name = c.otherUser?.displayName ?? c.otherUser?.username ?? "Conversation";
-    return name.toLowerCase().includes(query.toLowerCase());
-  }), [items, query]);
+    const matchesQuery = name.toLowerCase().includes(query.toLowerCase());
+    const matchesFilter = filter === "all" || (filter === "unread" ? c.unread : c.isGroup);
+    return matchesQuery && matchesFilter;
+  }), [items, query, filter]);
 
   if (loading) return <div className={styles.loading}>Loading messages…</div>;
   if (!user) return <div className={styles.loading}>Sign in to see your messages.</div>;
@@ -47,11 +50,11 @@ export default function MessagesPage() {
   return (
     <main className={styles.page}>
       <header className={styles.header}>
-        <div><p className={styles.kicker}>YOUR CONNECTIONS</p><h1>Messages</h1><p className={styles.subtitle}>Private conversations, all in one place.</p></div>
+        <div><h1>Messages</h1></div>
         <button className={styles.compose} type="button" title="Start a conversation" onClick={() => window.location.assign("/explore")}>＋ <span>New chat</span></button>
       </header>
       <label className={styles.search}><span>⌕</span><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search conversations" /></label>
-      <div className={styles.tabs}><span className={styles.activeTab}>All chats</span><span>Unread</span><span>Groups</span></div>
+      <div className={styles.tabs}><button type="button" onClick={() => setFilter("all")} className={filter === "all" ? styles.activeTab : ""}>All</button><button type="button" onClick={() => setFilter("unread")} className={filter === "unread" ? styles.activeTab : ""}>Unread</button><button type="button" onClick={() => setFilter("groups")} className={filter === "groups" ? styles.activeTab : ""}>Groups</button></div>
       {items === null ? <div className={styles.empty}>Loading conversations…</div> :
         filtered.length === 0 ? <div className={styles.empty}><div className={styles.emptyIcon}>✉</div><h2>{query ? "No matches found" : "Your conversations start here"}</h2><p>{query ? "Try another name or username." : "Visit a profile to start a private conversation."}</p></div> :
         <ul className={styles.list}>{filtered.map((c) => {

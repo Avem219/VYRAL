@@ -38,7 +38,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 }
 
 const SendSchema = z.object({
-  kind: z.enum(["text", "image", "video", "audio", "shared_post", "shared_reel", "shared_profile"]).default("text"),
+  kind: z.enum(["text", "image", "video", "audio", "file", "shared_post", "shared_reel", "shared_profile"]).default("text"),
   body: z.string().max(3000).optional(),
   mediaId: z.string().uuid().optional(),
   sharedTargetType: z.string().optional(),

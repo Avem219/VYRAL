@@ -10,7 +10,7 @@ import styles from "./chat.module.css";
 
 type Message = {
   id: string; conversationId: string; senderId: string; kind: string;
-  body: string | null; createdAt: string; mediaId?: string | null; mediaUrl?: string | null;
+  body: string | null; createdAt: string; updatedAt?: string; mediaId?: string | null; mediaUrl?: string | null;
 };
 type Peer = { displayName?: string; username: string } | null;
 
@@ -25,6 +25,8 @@ export default function ConversationPage() {
   const [recording, setRecording] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState("");
   const bottomRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -50,12 +52,16 @@ export default function ConversationPage() {
       setMessages((prev) => prev?.some((m) => m.id === msg.id) ? prev : [...(prev ?? []), msg]);
       if (msg.senderId !== authenticatedUserId) fetch(`/api/conversations/${id}/read`, { method: "POST" });
     }
+    function onMessageUpdate(updated: Message) {
+      if (updated.conversationId === id) setMessages((prev) => prev?.map((m) => m.id === updated.id ? { ...m, ...updated } : m) ?? null);
+    }
     function onTyping(t: { conversationId: string; userId: string; typing: boolean }) {
       if (t.conversationId === id && t.userId !== authenticatedUserId) setPeerTyping(t.typing);
     }
     socket.on("message:new", onMessage);
+    socket.on("message:update", onMessageUpdate);
     socket.on("typing:update", onTyping);
-    return () => { cancelled = true; socket.emit("conversation:leave", id); socket.off("message:new", onMessage); socket.off("typing:update", onTyping); };
+    return () => { cancelled = true; socket.emit("conversation:leave", id); socket.off("message:new", onMessage); socket.off("message:update", onMessageUpdate); socket.off("typing:update", onTyping); };
   }, [id, currentUserId]);
 
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [messages, peerTyping]);
@@ -66,6 +72,25 @@ export default function ConversationPage() {
     socket.emit("typing:start", id);
     if (typingTimeout.current) clearTimeout(typingTimeout.current);
     typingTimeout.current = setTimeout(() => socket.emit("typing:stop", id), 1500);
+  }
+
+  async function editMessage(message: Message) {
+    setEditingId(message.id); setEditDraft(message.body ?? "");
+  }
+  async function saveEdit(messageId: string) {
+    const body = editDraft.trim(); if (!body) return;
+    const res = await fetch(`/api/messages/${messageId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ body }) });
+    const data = await res.json();
+    if (!res.ok) { setError(data.error ?? "Message could not be edited."); return; }
+    setMessages((prev) => prev?.map((m) => m.id === messageId ? { ...m, body, updatedAt: new Date().toISOString() } : m) ?? null);
+    setEditingId(null); setEditDraft("");
+  }
+  async function deleteMessage(messageId: string) {
+    if (!window.confirm("Delete this message for everyone in the conversation?")) return;
+    const res = await fetch(`/api/messages/${messageId}`, { method: "DELETE" });
+    const data = await res.json();
+    if (!res.ok) { setError(data.error ?? "Message could not be deleted."); return; }
+    setMessages((prev) => prev?.map((m) => m.id === messageId ? { ...m, kind: "deleted", body: null, mediaId: null, mediaUrl: null } : m) ?? null);
   }
 
   async function sendText() {
@@ -81,7 +106,7 @@ export default function ConversationPage() {
     finally { setSending(false); }
   }
 
-  async function uploadAndSend(file: File, kind: "image" | "video" | "audio") {
+  async function uploadAndSend(file: File, kind: "image" | "video" | "audio" | "file") {
     setUploading(true); setError("");
     try {
       const form = new FormData(); form.append("file", file); form.append("private", "true");
@@ -98,7 +123,7 @@ export default function ConversationPage() {
 
   async function onFileChange(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]; if (!file) return;
-    const kind = file.type.startsWith("image/") ? "image" : file.type.startsWith("video/") ? "video" : file.type.startsWith("audio/") ? "audio" : null;
+    const kind = file.type.startsWith("image/") ? "image" : file.type.startsWith("video/") ? "video" : file.type.startsWith("audio/") ? "audio" : file.type === "application/pdf" ? "file" : null;
     if (!kind) setError("Choose an image, video or audio file.");
     else await uploadAndSend(file, kind);
     e.target.value = "";
@@ -141,12 +166,17 @@ export default function ConversationPage() {
         {messages === null ? <p className={styles.status}>Loading conversation…</p> : messages.length === 0 ? <div className={styles.start}><div>✦</div><strong>Say hello to {peerName}</strong><span>Your conversation starts here.</span></div> : messages.map((m) => {
           const mine = m.senderId === user.id;
           return <div key={m.id} className={`${styles.messageRow} ${mine ? styles.mine : ""}`}><article className={`${styles.bubble} ${mine ? styles.ownBubble : ""}`}>
+            {m.kind === "deleted" && <p className={styles.deletedMessage}>This message was deleted</p>}
+            {editingId === m.id ? <div className={styles.editBox}><textarea value={editDraft} onChange={(e) => setEditDraft(e.target.value)} maxLength={3000}/><div><button type="button" onClick={() => setEditingId(null)}>Cancel</button><button type="button" onClick={() => saveEdit(m.id)}>Save</button></div></div> : null}
             {m.kind === "image" && (m.mediaUrl || (m.mediaId ? `/api/media/${m.mediaId}` : "")) && <img className={styles.imageMessage} src={m.mediaUrl || `/api/media/${m.mediaId}`} alt={m.body ?? "Image attachment"} />}
             {m.kind === "video" && (m.mediaUrl || (m.mediaId ? `/api/media/${m.mediaId}` : "")) && <video className={styles.videoMessage} src={m.mediaUrl || `/api/media/${m.mediaId}`} controls playsInline preload="metadata" />}
             {m.kind === "audio" && (m.mediaUrl || (m.mediaId ? `/api/media/${m.mediaId}` : "")) && <audio className={styles.audioMessage} src={m.mediaUrl || `/api/media/${m.mediaId}`} controls preload="metadata" />}
-            {m.kind === "text" && <p>{m.body}</p>}
-            {!["text","image","video","audio"].includes(m.kind) && <p>{m.body ?? "Shared content"}</p>}
+            {m.kind === "file" && (m.mediaUrl || (m.mediaId ? `/api/media/${m.mediaId}` : "")) && <a className={styles.fileMessage} href={m.mediaUrl || `/api/media/${m.mediaId}`} target="_blank" rel="noreferrer">▤ {m.body ?? "PDF document"}</a>}
+            {m.kind === "text" && editingId !== m.id && <p>{m.body}</p>}
+            {m.kind === "text" && m.updatedAt && m.updatedAt !== m.createdAt && editingId !== m.id && <small className={styles.editedLabel}>edited</small>}
+            {!["text","image","video","audio","file","deleted"].includes(m.kind) && <p>{m.body ?? "Shared content"}</p>}
             <time>{new Date(m.createdAt).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}</time>
+            {mine && m.kind === "text" && editingId !== m.id && <div className={styles.messageActions}><button type="button" onClick={() => editMessage(m)}>Edit</button><button type="button" onClick={() => deleteMessage(m.id)}>Delete</button></div>}
           </article></div>;
         })}
         {peerTyping && <div className={styles.typing}>● ● ●</div>}
@@ -157,7 +187,7 @@ export default function ConversationPage() {
         {error && <p className={styles.error} role="alert">{error}</p>}
         {uploading && <p className={styles.uploading}>Uploading attachment…</p>}
         <div className={styles.composer}>
-          <input ref={fileRef} type="file" accept="image/*,video/*,audio/*" className={styles.hiddenFile} onChange={onFileChange} />
+          <input ref={fileRef} type="file" accept="image/*,video/*,audio/*,application/pdf" className={styles.hiddenFile} onChange={onFileChange} />
           <button type="button" className={styles.toolButton} onClick={() => fileRef.current?.click()} aria-label="Attach photo, video or audio" title="Attach">＋</button>
           <input value={draft} onChange={(e) => handleDraftChange(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendText(); } }} placeholder="Message…" className={styles.messageInput} aria-label="Write a message" />
           <button type="button" className={`${styles.toolButton} ${recording ? styles.recording : ""}`} onClick={toggleRecording} aria-label={recording ? "Stop voice note" : "Record voice note"} title={recording ? "Stop recording" : "Voice note"}>{recording ? "■" : "🎙"}</button>

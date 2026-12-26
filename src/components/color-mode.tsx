@@ -9,6 +9,10 @@ const STORAGE_KEY = "vyral-color-mode";
 function applyMode(mode: Mode) {
   const resolved = mode === "system" ? (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark") : mode;
   document.documentElement.setAttribute("data-mode", resolved);
+  const themeColor = resolved === "light" ? "#f4f5f7" : "#0a0b0d";
+  let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (!meta) { meta = document.createElement("meta"); meta.name = "theme-color"; document.head.appendChild(meta); }
+  meta.content = themeColor;
 }
 
 export function useColorMode() {
