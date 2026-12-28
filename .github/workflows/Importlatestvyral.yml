@@ -1,39 +1,77 @@
 
-name: Import VYRAL Project
+name: Fix VYRAL Production Database
 
 on:
   workflow_dispatch:
+    inputs:
+      confirm_production_migration:
+        description: "I have backed up production and approve applying pending migrations"
+        required: true
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: vyral-production-migrations
+  cancel-in-progress: false
 
 jobs:
-  import:
+  migrate:
+    name: Apply production migrations
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
+      - name: Require confirmation
+        if: ${{ !inputs.confirm_production_migration }}
+        run: |
+          echo "Production migration was not confirmed."
+          exit 1
+
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract complete project
-        run: |
-          unzip -o VYRAL-full-project.zip
-          
-      - name: Apply incremental update
-        run: |
-          unzip -o VYRAL-update.zip
-          
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --include=dev
 
-      - name: Verify TypeScript
-        run: npm run typecheck
-
-      - name: Commit extracted project
+      - name: Check migration files
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          rm -f VYRAL-full-project.zip VYRAL-update.zip
-          git add -A
-          git commit -m "Import VYRAL full project and updates"
-          git push
+          test -f drizzle/0004_chief_puff_adder.sql
+          test -f drizzle/meta/_journal.json
+          test -f drizzle.config.ts
+          echo "Required migration files found."
+
+      - name: Apply pending Drizzle migrations
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "DATABASE_URL secret is missing."
+            exit 1
+          fi
+
+          npx drizzle-kit migrate
+
+      - name: Verify production API
+        env:
+          API_URL: https://vyral-api-production.up.railway.app
+        run: |
+          echo "Checking API health..."
+          curl --fail-with-body --silent --show-error \
+            "$API_URL/api/health"
+
+          echo
+          echo "Checking public feed..."
+          curl --fail-with-body --silent --show-error \
+            "$API_URL/api/public/feed"
+
+          echo
+          echo "Production migration verification passed."
