@@ -49,16 +49,17 @@ jobs:
           test -f drizzle.config.ts
           echo "Required migration files found."
 
-      - name: Apply pending Drizzle migrations
+      -       - name: Apply pending Drizzle migrations
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
-          if [ -z "$DATABASE_URL" ]; then
-            echo "DATABASE_URL secret is missing."
-            exit 1
-          fi
-
-          npx drizzle-kit migrate
+          set +e
+          npx drizzle-kit migrate 2>&1 | tee migration-output.log
+          RESULT=${PIPESTATUS[0]}
+          echo "Migration exit code: $RESULT"
+          echo "Migration output:"
+          cat migration-output.log
+          exit "$RESULT"
 
       - name: Verify production API
         env:
