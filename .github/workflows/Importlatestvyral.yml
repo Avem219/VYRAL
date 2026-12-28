@@ -1,0 +1,39 @@
+
+name: Import VYRAL Project
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract complete project
+        run: |
+          unzip -o VYRAL-full-project.zip
+          
+      - name: Apply incremental update
+        run: |
+          unzip -o VYRAL-update.zip
+          
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify TypeScript
+        run: npm run typecheck
+
+      - name: Commit extracted project
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          rm -f VYRAL-full-project.zip VYRAL-update.zip
+          git add -A
+          git commit -m "Import VYRAL full project and updates"
+          git push
