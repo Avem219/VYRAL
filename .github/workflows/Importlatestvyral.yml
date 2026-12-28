@@ -1,11 +1,11 @@
 
-name: Fix VYRAL Production Database
+name: VYRAL Production Database Repair
 
 on:
   workflow_dispatch:
     inputs:
       confirm_production_migration:
-        description: "I have backed up production and approve applying pending migrations"
+        description: "I have backed up production and approve pending database migrations"
         required: true
         type: boolean
         default: false
@@ -14,24 +14,44 @@ permissions:
   contents: read
 
 concurrency:
-  group: vyral-production-migrations
+  group: vyral-production-database-migrations
   cancel-in-progress: false
 
 jobs:
   migrate:
-    name: Apply production migrations
+    name: Diagnose, migrate and verify production
+    if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      API_URL: https://vyral-api-production.up.railway.app
+      CI: "true"
+      FORCE_COLOR: "0"
+      NEXT_TELEMETRY_DISABLED: "1"
 
     steps:
-      - name: Require confirmation
-        if: ${{ !inputs.confirm_production_migration }}
+      - name: Require production approval
+        shell: bash
         run: |
-          echo "Production migration was not confirmed."
-          exit 1
+          set -euo pipefail
+
+          if [[ "${{ inputs.confirm_production_migration }}" != "true" ]]; then
+            echo "::error::Production migration was not approved."
+            exit 1
+          fi
+
+          if [[ -z "${DATABASE_URL:-}" ]]; then
+            echo "::error::GitHub secret DATABASE_URL is missing."
+            exit 1
+          fi
 
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -39,40 +59,295 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Install dependencies
-        run: npm ci --include=dev
+      - name: Install locked dependencies
+        run: npm ci --include=dev --no-audit --no-fund
 
-      - name: Check migration files
+      - name: Validate migration files and journal
+        shell: bash
         run: |
-          test -f drizzle/0004_chief_puff_adder.sql
-          test -f drizzle/meta/_journal.json
+          set -euo pipefail
+
+          test -f package-lock.json
           test -f drizzle.config.ts
-          echo "Required migration files found."
+          test -f drizzle/meta/_journal.json
+          test -f src/db/schema.ts
 
-      -       - name: Apply pending Drizzle migrations
-        env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+
+          const journal = JSON.parse(
+            fs.readFileSync("drizzle/meta/_journal.json", "utf8")
+          );
+
+          if (journal.dialect !== "postgresql") {
+            throw new Error("Expected PostgreSQL migration journal.");
+          }
+
+          if (!Array.isArray(journal.entries) || journal.entries.length === 0) {
+            throw new Error("Migration journal is empty.");
+          }
+
+          for (const entry of journal.entries) {
+            if (!entry.tag || !Number.isInteger(entry.idx)) {
+              throw new Error("Invalid migration journal entry.");
+            }
+
+            const file = `drizzle/${entry.tag}.sql`;
+
+            if (!fs.existsSync(file)) {
+              throw new Error(`Missing migration file: ${file}`);
+            }
+          }
+
+          console.log(
+            `Validated ${journal.entries.length} PostgreSQL migrations.`
+          );
+          NODE
+
+      - name: Check production database connection and migration history
+        shell: bash
         run: |
+          set -euo pipefail
+
+          node --input-type=module <<'NODE'
+          import pg from "pg";
+
+          const pool = new pg.Pool({
+            connectionString: process.env.DATABASE_URL,
+            connectionTimeoutMillis: 15000,
+            max: 1,
+          });
+
+          const quote = (value) =>
+            '"' + value.replaceAll('"', '""') + '"';
+
+          try {
+            const connection = await pool.query(`
+              SELECT
+                current_database() AS database_name,
+                current_user AS database_user,
+                current_schema() AS current_schema
+            `);
+
+            console.log("PostgreSQL connection successful.");
+            console.log("Database:", connection.rows[0].database_name);
+            console.log("Database role:", connection.rows[0].database_user);
+
+            const users = await pool.query(`
+              SELECT EXISTS (
+                SELECT 1
+                FROM information_schema.tables
+                WHERE table_schema = 'public'
+                  AND table_name = 'users'
+              ) AS exists
+            `);
+
+            const migrationTables = await pool.query(`
+              SELECT table_schema
+              FROM information_schema.tables
+              WHERE table_name = '__drizzle_migrations'
+                AND table_schema NOT IN (
+                  'pg_catalog',
+                  'information_schema'
+                )
+              ORDER BY
+                CASE WHEN table_schema = 'drizzle' THEN 0 ELSE 1 END
+            `);
+
+            if (migrationTables.rows.length === 0) {
+              if (users.rows[0].exists) {
+                throw new Error(
+                  "The production users table already exists, " +
+                  "but the Drizzle migration history table is missing. " +
+                  "Refusing to replay the initial migration against " +
+                  "an existing database."
+                );
+              }
+
+              console.log(
+                "Empty database detected. Initial migration chain can run."
+              );
+            } else {
+              const schema = migrationTables.rows[0].table_schema;
+              const table = `${quote(schema)}.${quote("__drizzle_migrations")}`;
+
+              const history = await pool.query(`
+                SELECT COUNT(*)::integer AS count,
+                       MAX(created_at) AS latest_migration
+                FROM ${table}
+              `);
+
+              const count = history.rows[0].count;
+
+              console.log("Migration history schema:", schema);
+              console.log("Recorded migrations:", count);
+              console.log(
+                "Latest recorded migration:",
+                history.rows[0].latest_migration ?? "none"
+              );
+
+              if (users.rows[0].exists && count === 0) {
+                throw new Error(
+                  "The users table exists, but migration history is empty. " +
+                  "Refusing to replay the initial migration."
+                );
+              }
+            }
+
+            const columns = await pool.query(`
+              SELECT column_name
+              FROM information_schema.columns
+              WHERE table_schema = 'public'
+                AND table_name = 'users'
+                AND column_name IN (
+                  'deletion_requested_at',
+                  'username_changed_at'
+                )
+              ORDER BY column_name
+            `);
+
+            console.log(
+              "Existing account columns:",
+              columns.rows.map((row) => row.column_name).join(", ") || "none"
+            );
+
+          } catch (error) {
+            console.error("Database preflight failed:");
+            console.error(error.message);
+            if (error.code) console.error("PostgreSQL code:", error.code);
+            throw error;
+          } finally {
+            await pool.end();
+          }
+          NODE
+
+      - name: Apply pending Drizzle migrations
+        shell: bash
+        run: |
+          set -uo pipefail
+
+          echo "Applying pending production migrations..."
+
           set +e
-          npx drizzle-kit migrate 2>&1 | tee migration-output.log
+          npm exec -- drizzle-kit migrate 2>&1 | tee migration-output.log
           RESULT=${PIPESTATUS[0]}
-          echo "Migration exit code: $RESULT"
-          echo "Migration output:"
-          cat migration-output.log
-          exit "$RESULT"
+          set -e
 
-      - name: Verify production API
-        env:
-          API_URL: https://vyral-api-production.up.railway.app
+          if [[ "$RESULT" -ne 0 ]]; then
+            echo "::error::Drizzle migration failed with exit code $RESULT."
+            echo "Full migration output follows:"
+            cat migration-output.log
+            exit "$RESULT"
+          fi
+
+          echo "Drizzle migration command completed successfully."
+
+      - name: Verify required production columns
+        shell: bash
         run: |
-          echo "Checking API health..."
-          curl --fail-with-body --silent --show-error \
+          set -euo pipefail
+
+          node --input-type=module <<'NODE'
+          import pg from "pg";
+
+          const pool = new pg.Pool({
+            connectionString: process.env.DATABASE_URL,
+            connectionTimeoutMillis: 15000,
+            max: 1,
+          });
+
+          try {
+            const result = await pool.query(`
+              SELECT column_name
+              FROM information_schema.columns
+              WHERE table_schema = 'public'
+                AND table_name = 'users'
+                AND column_name IN (
+                  'deletion_requested_at',
+                  'username_changed_at'
+                )
+            `);
+
+            const found = new Set(
+              result.rows.map((row) => row.column_name)
+            );
+
+            const required = [
+              "deletion_requested_at",
+              "username_changed_at",
+            ];
+
+            const missing = required.filter((name) => !found.has(name));
+
+            if (missing.length > 0) {
+              throw new Error(
+                `Required database columns are still missing: ${missing.join(", ")}`
+              );
+            }
+
+            console.log("Required production account columns verified.");
+          } catch (error) {
+            console.error("Schema verification failed:", error.message);
+            if (error.code) console.error("PostgreSQL code:", error.code);
+            throw error;
+          } finally {
+            await pool.end();
+          }
+          NODE
+
+      - name: Verify production API health
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "Checking Railway API health..."
+
+          curl \
+            --fail-with-body \
+            --silent \
+            --show-error \
+            --retry 5 \
+            --retry-all-errors \
+            --retry-delay 3 \
+            --max-time 30 \
             "$API_URL/api/health"
 
           echo
+          echo "API health check passed."
+
+      - name: Verify public feed
+        shell: bash
+        run: |
+          set -euo pipefail
+
           echo "Checking public feed..."
-          curl --fail-with-body --silent --show-error \
+
+          curl \
+            --fail-with-body \
+            --silent \
+            --show-error \
+            --retry 3 \
+            --retry-all-errors \
+            --retry-delay 3 \
+            --max-time 30 \
             "$API_URL/api/public/feed"
 
           echo
-          echo "Production migration verification passed."
+          echo "Public feed check passed."
+
+      - name: Production migration summary
+        if: success()
+        run: |
+          echo "VYRAL production database migration completed."
+          echo "Required account columns verified."
+          echo "Production API health verified."
+          echo "Public feed endpoint verified."
+
+      - name: Preserve migration diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vyral-production-migration-diagnostics
+          path: migration-output.log
+          if-no-files-found: ignore
+          retention-days: 7
