@@ -1,3 +1,4 @@
+import { hiddenAuthorIds } from "@/lib/privacy";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db, schema } from "@/db";
@@ -63,7 +64,8 @@ export async function GET() {
     ? await db.select().from(schema.reels).where(notInArray(schema.reels.authorId, excludedIds)).orderBy(desc(schema.reels.createdAt)).limit(100)
     : await db.select().from(schema.reels).orderBy(desc(schema.reels.createdAt)).limit(100);
 
-  const visible = reels.filter((r) => r.authorId === user.id || r.audience === "everyone" || connectedIds.has(r.authorId));
+  const hidden = await hiddenAuthorIds(user.id);
+  const visible = reels.filter((r) => !hidden.has(r.authorId)).filter((r) => r.authorId === user.id || r.audience === "everyone" || connectedIds.has(r.authorId));
 
   // Video of the Day is one platform-wide public winner, surfaced inside the
   // normal Reels feed. Compute it from all public candidates, not the current
@@ -73,10 +75,12 @@ export async function GET() {
   const activeWindowStartMs = Math.floor(Date.now() / FEATURE_WINDOW_MS) * FEATURE_WINDOW_MS;
   const scoreWindowStartIso = new Date(activeWindowStartMs - FEATURE_WINDOW_MS).toISOString();
   const scoreWindowEndIso = new Date(activeWindowStartMs).toISOString();
-  const featureCandidates = await db
+  let featureCandidates = await db
     .select({ id: schema.reels.id, authorId: schema.reels.authorId, createdAt: schema.reels.createdAt })
     .from(schema.reels)
     .where(eq(schema.reels.audience, "everyone"));
+  const privateAuthors = await hiddenAuthorIds(null);
+  featureCandidates = featureCandidates.filter((r) => !privateAuthors.has(r.authorId));
   const featureReelIds = featureCandidates.map((r) => r.id);
   const [dailyViews, dailyLikes, dailyComments, dailySaves] = featureReelIds.length
     ? await Promise.all([

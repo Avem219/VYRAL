@@ -1,8 +1,9 @@
+import { hiddenAuthorIds } from "@/lib/privacy";
 import { NextRequest, NextResponse } from "next/server";
 import { db, schema } from "@/db";
-import { and, eq, inArray, notInArray, or, sql } from "drizzle-orm";
+import { and, eq, inArray, notInArray, or, sql, desc, lte } from "drizzle-orm";
 import { requireUser } from "@/lib/require-auth";
-import { rankFeed, type FeedCandidate } from "@/lib/feed-ranking";
+import { rankFeed, parseCursor, pageOf, type FeedCandidate } from "@/lib/feed-ranking";
 import { getMediaUrl } from "@/lib/storage";
 import { getMutedIds } from "@/lib/mutes";
 
@@ -41,19 +42,25 @@ export async function GET(req: NextRequest) {
   );
 
   const visibleAuthorIds = new Set<string>(feedMode === "following" ? [...followingIds] : [user.id, ...followingIds, ...connectedIds]);
-  if (visibleAuthorIds.size === 0) return NextResponse.json({ items: [] });
+  if (visibleAuthorIds.size === 0) return NextResponse.json({ items: [], nextCursor: null });
+  const { asOf, offset } = parseCursor(req.nextUrl.searchParams.get("cursor"));
+  const snapshot = new Date(asOf).toISOString().replace("T", " ").slice(0, 19);
 
-  const posts = excludedAuthorIds.size
-    ? await db
-        .select()
-        .from(schema.posts)
-        .where(
-          and(
-            inArray(schema.posts.authorId, [...visibleAuthorIds]),
-            notInArray(schema.posts.authorId, [...excludedAuthorIds])
-          )
-        )
-    : await db.select().from(schema.posts).where(inArray(schema.posts.authorId, [...visibleAuthorIds]));
+  for (const id of await hiddenAuthorIds(user.id)) excludedAuthorIds.add(id);
+
+  // Newest 500 visible posts form the ranking window.
+  const posts = await db
+    .select()
+    .from(schema.posts)
+    .where(
+      and(
+        inArray(schema.posts.authorId, [...visibleAuthorIds]),
+        excludedAuthorIds.size ? notInArray(schema.posts.authorId, [...excludedAuthorIds]) : undefined,
+        lte(schema.posts.createdAt, snapshot)
+      )
+    )
+    .orderBy(desc(schema.posts.createdAt), desc(schema.posts.id))
+    .limit(500);
 
   const filtered = posts.filter((p) => {
     if (p.audience === "nobody" && p.authorId !== user.id) return false;
@@ -66,7 +73,7 @@ export async function GET(req: NextRequest) {
     ? await db
         .select({ targetId: schema.reactions.targetId, count: sql<number>`count(*)::int` })
         .from(schema.reactions)
-        .where(and(eq(schema.reactions.targetType, "post"), inArray(schema.reactions.targetId, postIds)))
+        .where(and(eq(schema.reactions.targetType, "post"), eq(schema.reactions.kind, "like"), inArray(schema.reactions.targetId, postIds)))
         .groupBy(schema.reactions.targetId)
     : [];
   const commentCounts = postIds.length
@@ -99,10 +106,17 @@ export async function GET(req: NextRequest) {
     isConnectedAuthor: connectedIds.has(p.authorId),
   }));
 
-  const ranked = rankFeed(candidates);
+  // Following is strictly chronological; For You is ranked.
+  const ordered = feedMode === "following" ? candidates : rankFeed(candidates, undefined, asOf);
+  const { page: ranked, nextCursor } = pageOf(ordered, asOf, offset);
+  const pageIds = ranked.map((c) => c.id);
+  const liked = new Set(pageIds.length ? (await db.select({ id: schema.reactions.targetId }).from(schema.reactions)
+    .where(and(eq(schema.reactions.userId, user.id), eq(schema.reactions.targetType, "post"), eq(schema.reactions.kind, "like"), inArray(schema.reactions.targetId, pageIds)))).map((r) => r.id) : []);
+  const saved = new Set(pageIds.length ? (await db.select({ id: schema.saves.targetId }).from(schema.saves)
+    .where(and(eq(schema.saves.userId, user.id), eq(schema.saves.targetType, "post"), inArray(schema.saves.targetId, pageIds)))).map((r) => r.id) : []);
   const postById = new Map(filtered.map((p) => [p.id, p]));
 
-  const allMediaIds = filtered.flatMap((p) => (p.mediaJson ? (JSON.parse(p.mediaJson) as string[]) : []));
+  const allMediaIds = ranked.map((c) => postById.get(c.id)!).flatMap((p) => (p.mediaJson ? (JSON.parse(p.mediaJson) as string[]) : []));
   const mediaRows = allMediaIds.length
     ? await db.select().from(schema.media).where(inArray(schema.media.id, [...new Set(allMediaIds)]))
     : [];
@@ -127,9 +141,13 @@ export async function GET(req: NextRequest) {
       createdAt: p.createdAt,
       reactionCount: c.reactionCount,
       commentCount: c.commentCount,
+      liked: liked.has(p.id),
+      saved: saved.has(p.id),
+      following: followingIds.has(p.authorId),
+      mine: p.authorId === user.id,
       author: author && { id: author.id, username: author.username, displayName: profile?.displayName, avatarUrl: profile?.avatarUrl },
     };
   });
 
-  return NextResponse.json({ items });
+  return NextResponse.json({ items, nextCursor });
 }

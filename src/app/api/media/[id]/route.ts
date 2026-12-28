@@ -1,3 +1,4 @@
+import { canSeeAuthor } from "@/lib/privacy";
 import { NextRequest, NextResponse } from "next/server";
 import { eq, like, and, or } from "drizzle-orm";
 import { db, schema } from "@/db";
@@ -82,6 +83,7 @@ async function isAuthorizedForMedia(
   // Reels: everyone can view public reels; restricted reels require
   // an accepted connection with the author.
   for (const reel of reels) {
+    if (!(await canSeeAuthor(reel.authorId, viewerId))) continue;
     if (reel.audience === "everyone") return true;
     if (!viewerId) continue;
 
@@ -131,7 +133,7 @@ async function isAuthorizedForMedia(
 
   // Posts use their full audience and block authorization rules.
   for (const post of posts) {
-    if (post.audience === "everyone" && !viewerId) return true;
+    if (post.audience === "everyone" && !viewerId && (await canSeeAuthor(post.authorId, null))) return true;
     if (viewerId && (await canViewPost(post, viewerId))) return true;
   }
 

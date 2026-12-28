@@ -1,3 +1,4 @@
+import { hiddenAuthorIds } from "@/lib/privacy";
 import { NextResponse } from "next/server";
 import { db, schema } from "@/db";
 import { and, eq, gte, inArray, notInArray, or, sql } from "drizzle-orm";
@@ -11,7 +12,7 @@ export async function GET() {
   const blockRows = await db.select().from(schema.blocks).where(or(eq(schema.blocks.blockerId, user.id), eq(schema.blocks.blockedId, user.id)));
   const blockedIds = blockRows.map((b) => (b.blockerId === user.id ? b.blockedId : b.blockerId));
   const mutedIds = await getMutedIds(user.id);
-  const excludedIds = [...new Set([...blockedIds, ...mutedIds])];
+  const excludedIds = [...new Set([...blockedIds, ...mutedIds, ...(await hiddenAuthorIds(user.id))])];
 
   const since = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
 

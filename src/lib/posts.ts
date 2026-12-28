@@ -1,7 +1,9 @@
+import { canSeeAuthor } from "@/lib/privacy";
 import { db, schema } from "@/db";
 import { and, eq, or } from "drizzle-orm";
 
 export async function canViewPost(post: typeof schema.posts.$inferSelect, viewerId: string): Promise<boolean> {
+  if (!(await canSeeAuthor(post.authorId, viewerId))) return false;
   if (post.authorId === viewerId) return true;
 
   const blocked = await db

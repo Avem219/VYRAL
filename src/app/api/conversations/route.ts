@@ -42,6 +42,7 @@ export async function GET() {
     return {
       id: c.conversation.id,
       isGroup: c.conversation.isGroup,
+      title: c.conversation.title,
       isRequest: c.isRequest,
       lastMessage: c.lastMessage,
       unread: c.lastMessage ? (!c.lastReadAt || c.lastMessage.createdAt > c.lastReadAt) && c.lastMessage.senderId !== user.id : false,

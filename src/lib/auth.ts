@@ -1,5 +1,5 @@
 import bcrypt from "bcryptjs";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { db, schema } from "../db";
 import { eq, and, isNull, gt } from "drizzle-orm";
 import crypto from "crypto";
@@ -52,7 +52,10 @@ export async function createSession(userId: string) {
     userId,
     tokenHash,
     expiresAt,
+    userAgent: (await headers()).get("user-agent")?.slice(0, 200),
   });
+  // Signing in cancels a pending account deletion.
+  await db.update(schema.users).set({ deletionRequestedAt: null }).where(eq(schema.users.id, userId));
 
   const jar = await cookies();
   jar.set(SESSION_COOKIE, token, {

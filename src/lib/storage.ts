@@ -386,6 +386,11 @@ export function sniffMime(
 
   if (!detected) return null;
 
+  // WebM and MP4 containers carry audio-only recordings too (browser voice notes).
+  if (claimedMime.startsWith("audio/") && (isWebm || isMp4)) {
+    detected = isWebm ? "audio/webm" : "audio/mp4";
+  }
+
   const claimedKind = kindForMime(claimedMime);
   const detectedKind = kindForMime(detected);
 

@@ -1,3 +1,4 @@
+import { canSeeAuthor } from "@/lib/privacy";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { and, eq, inArray } from "drizzle-orm";
@@ -10,7 +11,7 @@ async function loadPost(id: string) {
   const [post] = await db.select().from(schema.posts).where(eq(schema.posts.id, id)).limit(1);
   if (!post) return null;
   const viewer = await getCurrentUser();
-  if (!viewer && post.audience !== "everyone") return null;
+  if (!viewer && (post.audience !== "everyone" || !(await canSeeAuthor(post.authorId, null)))) return null;
   if (viewer && !(await canViewPost(post, viewer.id))) return null;
   const [author] = await db.select().from(schema.users).where(eq(schema.users.id, post.authorId)).limit(1);
   const [profile] = await db.select().from(schema.profiles).where(eq(schema.profiles.userId, post.authorId)).limit(1);

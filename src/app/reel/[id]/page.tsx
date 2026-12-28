@@ -1,3 +1,4 @@
+import { canSeeAuthor } from "@/lib/privacy";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { eq } from "drizzle-orm";
@@ -10,7 +11,7 @@ async function loadReel(id: string) {
   const [reel] = await db.select().from(schema.reels).where(eq(schema.reels.id, id)).limit(1);
   if (!reel) return null;
   const viewer = await getCurrentUser();
-  if (!viewer && reel.audience !== "everyone") return null;
+  if (!viewer && (reel.audience !== "everyone" || !(await canSeeAuthor(reel.authorId, null)))) return null;
   if (viewer && !(await canViewReel(reel, viewer.id))) return null;
   const [video] = await db.select().from(schema.media).where(eq(schema.media.id, reel.mediaId)).limit(1);
   const [author] = await db.select().from(schema.users).where(eq(schema.users.id, reel.authorId)).limit(1);

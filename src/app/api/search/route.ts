@@ -1,3 +1,4 @@
+import { hiddenAuthorIds } from "@/lib/privacy";
 import { NextRequest, NextResponse } from "next/server";
 import { db, schema } from "@/db";
 import { and, eq, like, ne, notInArray, or } from "drizzle-orm";
@@ -35,6 +36,7 @@ export async function GET(req: NextRequest) {
     )
     .limit(20);
 
+  const hidden = await hiddenAuthorIds(user.id);
   // Posts: only ones from discoverable authors, respecting audience.
   const postMatches = await db
     .select({ post: schema.posts, author: schema.users, profile: schema.profiles })
@@ -58,7 +60,7 @@ export async function GET(req: NextRequest) {
       displayName: p.displayName,
       accentColor: p.accentColor,
     })),
-    posts: postMatches.map(({ post, author }) => ({
+    posts: postMatches.filter(({ post }) => !hidden.has(post.authorId)).map(({ post, author }) => ({
       id: post.id,
       body: post.body,
       author: { id: author.id, username: author.username },

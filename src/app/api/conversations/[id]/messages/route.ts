@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db, schema } from "@/db";
-import { inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { requireUser } from "@/lib/require-auth";
 import { getMessages, sendMessage, MessagingAuthError } from "@/lib/messaging";
 import { getMediaUrl } from "@/lib/storage";
@@ -30,7 +30,17 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       }))
     );
 
-    return NextResponse.json({ items: withUrls });
+    const ids = items.map((m) => m.id);
+    const reactions = ids.length ? await db.select().from(schema.messageReactions).where(inArray(schema.messageReactions.messageId, ids)) : [];
+    const members = await db.select().from(schema.conversationMembers).where(eq(schema.conversationMembers.conversationId, id));
+    const others = members.filter((m) => m.userId !== user.id);
+    // Direct chats only: when the other person last read the thread.
+    const peerReadAt = others.length === 1 ? others[0].lastReadAt : null;
+
+    return NextResponse.json({
+      items: withUrls.map((m) => ({ ...m, reactions: reactions.filter((r) => r.messageId === m.id).map((r) => ({ userId: r.userId, emoji: r.emoji })) })),
+      peerReadAt,
+    });
   } catch (e) {
     if (e instanceof MessagingAuthError) return NextResponse.json({ error: "Not found" }, { status: 404 });
     throw e;

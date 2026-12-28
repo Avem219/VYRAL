@@ -1,3 +1,4 @@
+import { hiddenAuthorIds } from "@/lib/privacy";
 import { NextResponse } from "next/server";
 import { db, schema } from "@/db";
 import { eq, inArray, desc, sql } from "drizzle-orm";
@@ -40,7 +41,8 @@ export async function GET() {
   const reactionMap = new Map(reactionCounts.map((r) => [r.targetId, r.count]));
   const commentMap = new Map(commentCounts.map((c) => [c.postId, c.count]));
 
-  const visible = posts.filter((p) => publicProfiles.has(p.authorId));
+  const hidden = await hiddenAuthorIds(null);
+  const visible = posts.filter((p) => publicProfiles.has(p.authorId) && !hidden.has(p.authorId));
 
   const mediaIds = visible.flatMap((p) => (p.mediaJson ? (JSON.parse(p.mediaJson) as string[]) : []));
   const mediaRows = mediaIds.length ? await db.select().from(schema.media).where(inArray(schema.media.id, [...new Set(mediaIds)])) : [];

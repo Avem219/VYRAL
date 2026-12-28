@@ -1,6 +1,6 @@
 import { db, schema } from "../db";
 import { and, eq, inArray, or, desc, lt } from "drizzle-orm";
-import { emitToConversation, emitToUser } from "./realtime";
+import { emitToConversation, emitToUser, leaveConversation } from "./realtime";
 
 export class MessagingAuthError extends Error {}
 
@@ -62,7 +62,7 @@ export async function listConversationsFor(userId: string) {
       .select()
       .from(schema.messages)
       .where(eq(schema.messages.conversationId, c.id))
-      .orderBy(desc(schema.messages.createdAt))
+      .orderBy(desc(schema.messages.createdAt), desc(schema.messages.deliveredAt))
       .limit(1);
     results.push({
       conversation: c,
@@ -90,7 +90,7 @@ export async function getMessages(conversationId: string, userId: string, opts: 
     .select()
     .from(schema.messages)
     .where(and(...conditions))
-    .orderBy(desc(schema.messages.createdAt))
+    .orderBy(desc(schema.messages.createdAt), desc(schema.messages.deliveredAt))
     .limit(limit);
 
   return rows.reverse();
@@ -117,10 +117,25 @@ export async function sendMessage(params: {
 }) {
   await assertMember(params.conversationId, params.senderId);
 
+  const [conversation] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, params.conversationId)).limit(1);
+  if (!conversation?.isGroup) {
+    const others = await db.select().from(schema.conversationMembers).where(eq(schema.conversationMembers.conversationId, params.conversationId));
+    for (const other of others) {
+      if (other.userId !== params.senderId && (await areBlocked(params.senderId, other.userId))) throw new MessagingAuthError("You can't message this user");
+    }
+  }
+  if (params.replyToId) {
+    const [original] = await db.select().from(schema.messages).where(and(eq(schema.messages.id, params.replyToId), eq(schema.messages.conversationId, params.conversationId))).limit(1);
+    if (!original) throw new MessagingAuthError("Original message not found");
+  }
+
   if (params.mediaId) {
     const [mediaRow] = await db.select().from(schema.media).where(eq(schema.media.id, params.mediaId)).limit(1);
     if (!mediaRow || mediaRow.ownerId !== params.senderId) {
       throw new MessagingAuthError("Media not found or not owned by sender");
+    }
+    if (mediaRow.kind !== params.kind) {
+      throw new MessagingAuthError("Attachment type does not match message type");
     }
     await db.update(schema.media).set({ isPrivate: true }).where(eq(schema.media.id, params.mediaId));
   }
@@ -222,6 +237,13 @@ export async function removeGroupMember(conversationId: string, actingUserId: st
   await db
     .delete(schema.conversationMembers)
     .where(and(eq(schema.conversationMembers.conversationId, conversationId), eq(schema.conversationMembers.userId, targetMemberId)));
+  leaveConversation(targetMemberId, conversationId);
+
+  // A group must keep an admin.
+  const left = await db.select().from(schema.conversationMembers).where(eq(schema.conversationMembers.conversationId, conversationId));
+  if (left.length && !left.some((m) => m.isAdmin)) {
+    await db.update(schema.conversationMembers).set({ isAdmin: true }).where(eq(schema.conversationMembers.id, left[0].id));
+  }
   emitToConversation(conversationId, "group:member_removed", { conversationId, userId: targetMemberId });
 }
 

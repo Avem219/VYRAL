@@ -26,3 +26,8 @@ export async function disconnectUser(userId: string) {
   const sockets = await io.in(`user:${userId}`).fetchSockets();
   for (const s of sockets) s.disconnect(true);
 }
+
+/** Stops a removed member's open sockets receiving further conversation events. */
+export function leaveConversation(userId: string, conversationId: string) {
+  getIo()?.in(`user:${userId}`).socketsLeave(`conversation:${conversationId}`);
+}

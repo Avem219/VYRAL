@@ -4,11 +4,13 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/components/auth-context";
 import { getSocket } from "@/lib/socket-client";
+import { GroupPanel } from "@/components/group-panel";
 import styles from "./messages.module.css";
 
 type ConversationItem = {
   id: string;
   isGroup: boolean;
+  title?: string | null;
   isRequest: boolean;
   unread: boolean;
   lastMessage: { body: string | null; createdAt: string; senderId: string; kind?: string } | null;
@@ -38,7 +40,7 @@ export default function MessagesPage() {
   }, [user]);
 
   const filtered = useMemo(() => (items ?? []).filter((c) => {
-    const name = c.otherUser?.displayName ?? c.otherUser?.username ?? "Conversation";
+    const name = c.title ?? c.otherUser?.displayName ?? c.otherUser?.username ?? (c.isGroup ? "Group" : "Conversation");
     const matchesQuery = name.toLowerCase().includes(query.toLowerCase());
     const matchesFilter = filter === "all" || (filter === "unread" ? c.unread : c.isGroup);
     return matchesQuery && matchesFilter;
@@ -51,6 +53,8 @@ export default function MessagesPage() {
     <main className={styles.page}>
       <header className={styles.header}>
         <div><h1>Messages</h1></div>
+        <Link href="/lists">Lists</Link>
+        <GroupPanel />
         <button className={styles.compose} type="button" title="Start a conversation" onClick={() => window.location.assign("/explore")}>＋ <span>New chat</span></button>
       </header>
       <label className={styles.search}><span>⌕</span><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search conversations" /></label>
@@ -58,7 +62,7 @@ export default function MessagesPage() {
       {items === null ? <div className={styles.empty}>Loading conversations…</div> :
         filtered.length === 0 ? <div className={styles.empty}><div className={styles.emptyIcon}>✉</div><h2>{query ? "No matches found" : "Your conversations start here"}</h2><p>{query ? "Try another name or username." : "Visit a profile to start a private conversation."}</p></div> :
         <ul className={styles.list}>{filtered.map((c) => {
-          const name = c.otherUser?.displayName ?? c.otherUser?.username ?? "Conversation";
+          const name = c.title ?? c.otherUser?.displayName ?? c.otherUser?.username ?? (c.isGroup ? "Group" : "Conversation");
           const preview = c.lastMessage?.body ?? (c.lastMessage?.kind ? `Sent ${c.lastMessage.kind}` : "Start the conversation");
           return <li key={c.id}><Link href={`/messages/${c.id}`} className={styles.item}>
             <div className={styles.avatar}>{name.slice(0,1).toUpperCase()}<i /></div>

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import { and, eq } from "drizzle-orm";
+import { canViewPost } from "@/lib/posts";
 import { requireUser } from "@/lib/require-auth";
 
 const Schema = z.object({
@@ -17,6 +18,11 @@ export async function POST(req: NextRequest) {
   const parsed = Schema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: "Invalid input" }, { status: 400 });
   const { targetType, targetId, kind } = parsed.data;
+
+  if (targetType === "post") {
+    const [post] = await db.select().from(schema.posts).where(eq(schema.posts.id, targetId)).limit(1);
+    if (!post || !(await canViewPost(post, user.id))) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
 
   const existing = await db
     .select()

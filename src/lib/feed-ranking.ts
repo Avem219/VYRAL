@@ -25,10 +25,20 @@ export const defaultScorer: FeedScorer = (c, now) => {
   return recency * (1 + relationship) + engagement * 0.2;
 };
 
-export function rankFeed(candidates: FeedCandidate[], scorer: FeedScorer = defaultScorer) {
-  const now = Date.now();
+export function rankFeed(candidates: FeedCandidate[], scorer: FeedScorer = defaultScorer, now = Date.now()) {
   return [...candidates]
     .map((c) => ({ c, score: scorer(c, now) }))
     .sort((a, b) => b.score - a.score)
     .map(({ c }) => c);
+}
+
+/** Cursor = "<snapshot ms>_<offset>": later pages rank the same snapshot, so new posts don't shift them. */
+export function parseCursor(cursor: string | null, now = Date.now()) {
+  const match = /^(\d{13})_(\d{1,6})$/.exec(cursor ?? "");
+  return match ? { asOf: Math.min(Number(match[1]), now), offset: Number(match[2]) } : { asOf: now, offset: 0 };
+}
+
+export function pageOf<T>(ranked: T[], asOf: number, offset: number, size = 12) {
+  const end = offset + size;
+  return { page: ranked.slice(offset, end), nextCursor: end < ranked.length ? `${asOf}_${end}` : null };
 }

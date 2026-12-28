@@ -26,6 +26,11 @@ async function main() {
     removeGroupMember,
   } = await import("./src/lib/messaging");
 
+  const { purgeDeletedAccounts } = await import("./src/lib/account");
+  const purge = () => purgeDeletedAccounts().catch((error) => console.error("Account purge failed", error));
+  void purge();
+  setInterval(purge, 60 * 60 * 1000).unref();
+
   const httpServer = createServer((req, res) => handle(req, res));
 
   const io = new Server(httpServer, {

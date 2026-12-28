@@ -1,7 +1,9 @@
+import { canSeeAuthor } from "@/lib/privacy";
 import { db, schema } from "@/db";
 import { and, eq, or, gt, inArray } from "drizzle-orm";
 
 export async function isStoryAudienceAuthorized(story: typeof schema.stories.$inferSelect, viewerId: string) {
+  if (!(await canSeeAuthor(story.authorId, viewerId))) return false;
   if (story.authorId === viewerId) return true;
 
   const blocked = await db

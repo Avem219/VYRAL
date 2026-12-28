@@ -1,6 +1,7 @@
+import { canSeeAuthor } from "@/lib/privacy";
 import { NextRequest, NextResponse } from "next/server";
 import { db, schema } from "@/db";
-import { eq, desc, inArray } from "drizzle-orm";
+import { and, eq, desc, inArray } from "drizzle-orm";
 import { getCurrentUser } from "@/lib/auth";
 import { canViewPost } from "@/lib/posts";
 import { getMediaUrl } from "@/lib/storage";
@@ -12,10 +13,20 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ user
   const [targetUser] = await db.select().from(schema.users).where(eq(schema.users.username, username.toLowerCase())).limit(1);
   if (!targetUser) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
-  const allPosts = await db
+  if (!(await canSeeAuthor(targetUser.id, viewer?.id ?? null))) return NextResponse.json({ items: [] });
+
+  // Liked posts are private to their owner.
+  const liked = req.nextUrl.searchParams.get("tab") === "liked";
+  if (liked && viewer?.id !== targetUser.id) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  const likedIds = liked
+    ? (await db.select({ id: schema.reactions.targetId }).from(schema.reactions)
+        .where(and(eq(schema.reactions.userId, targetUser.id), eq(schema.reactions.targetType, "post"), eq(schema.reactions.kind, "like")))).map((r) => r.id)
+    : [];
+
+  const allPosts = liked && !likedIds.length ? [] : await db
     .select()
     .from(schema.posts)
-    .where(eq(schema.posts.authorId, targetUser.id))
+    .where(liked ? inArray(schema.posts.id, likedIds) : eq(schema.posts.authorId, targetUser.id))
     .orderBy(desc(schema.posts.createdAt))
     .limit(60);
 

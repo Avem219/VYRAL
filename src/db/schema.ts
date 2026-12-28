@@ -30,6 +30,8 @@ export const users = pgTable(
     passwordHash: text("password_hash").notNull(),
     role: text("role").notNull().default("user"), // user | moderator | admin
     suspendedAt: text("suspended_at"),
+    deletionRequestedAt: text("deletion_requested_at"),
+    usernameChangedAt: text("username_changed_at"),
     emailVerifiedAt: text("email_verified_at"),
     ...timestamps,
   },
@@ -87,6 +89,7 @@ export const profiles = pgTable(
     profileMusicUrl: text("profile_music_url"),
     discoverability: text("discoverability").notNull().default("everyone"), // everyone | connections | discoverable | nobody
     proximityDiscoverable: boolean("proximity_discoverable").notNull().default(false),
+    isPrivate: boolean("is_private").notNull().default(false),
     ...timestamps,
   },
   (t) => ({
@@ -117,6 +120,51 @@ export const socialLinks = pgTable(
 );
 
 /* ------------------------------- SOCIAL GRAPH ------------------------------- */
+
+export const followRequests = pgTable(
+  "follow_requests",
+  {
+    id: id(),
+    requesterId: uuid("requester_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    targetId: uuid("target_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    ...timestamps,
+  },
+  (t) => ({
+    pairIdx: uniqueIndex("follow_requests_pair_idx").on(t.requesterId, t.targetId),
+    targetIdx: index("follow_requests_target_idx").on(t.targetId),
+  })
+);
+
+export const lists = pgTable("lists", {
+  id: id(),
+  ownerId: uuid("owner_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  title: text("title").notNull(),
+  ...timestamps,
+});
+
+export const listItems = pgTable(
+  "list_items",
+  {
+    id: id(),
+    listId: uuid("list_id").notNull().references(() => lists.id, { onDelete: "cascade" }),
+    body: text("body").notNull(),
+    done: boolean("done").notNull().default(false),
+    ...timestamps,
+  },
+  (t) => ({ listIdx: index("list_items_list_idx").on(t.listId) })
+);
+
+export const listMembers = pgTable(
+  "list_members",
+  {
+    id: id(),
+    listId: uuid("list_id").notNull().references(() => lists.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    canEdit: boolean("can_edit").notNull().default(false),
+    ...timestamps,
+  },
+  (t) => ({ pairIdx: uniqueIndex("list_members_pair_idx").on(t.listId, t.userId) })
+);
 
 export const follows = pgTable(
   "follows",
